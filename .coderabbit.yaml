@@ -1,0 +1,35 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+language: ko-KR
+tone_instructions: "ai-service의 변경에서 문제가 발생하는 조건, 관련 근거와 수정 후 확인 방법을 한국어로 간결하게 제시한다."
+reviews:
+  profile: chill
+  request_changes_workflow: false
+  high_level_summary: true
+  poem: false
+  auto_review:
+    enabled: true
+    drafts: false
+    base_branches:
+      - "^develop$"
+      - "^main$"
+  path_instructions:
+    - path: "**/*.{java,kt,py,js,ts}"
+      instructions: >-
+        계약·문서 검색은 사용자의 조회 권한을 먼저 확인하고 허용된 계약만 검색 대상으로 삼는지 확인한다. 모델 입력·출력과 로그에서 개인정보를 보호하고 안내에 근거를 표시하는지 검토한다.
+        모델 또는 Tool은 합의된 조회 범위 안에서 동작하고 계약·거래 상태를 바꾸는 기능이 없는지 확인한다. 근거 부족과 모델 장애가 명확히 처리되고 다른 업무 기능으로 전파되지 않는지 본다.
+        다른 서비스의 DB 직접 접근, 합의되지 않은 API·이벤트 변경, 실제 개인정보나 비밀값이 테스트와 로그에 남는 경로를 확인한다.
+    - path: "**/*.{yml,yaml,properties,toml}"
+      instructions: >-
+        모델·런타임·Tool 설정은 팀에서 승인한 범위를 따르는지 확인한다. 모델 키, 실제 계약 원문과 검색 데이터가 설정이나 테스트용 자료에 포함되는지 점검한다.
+    - path: "**/*.md"
+      instructions: >-
+        서비스 경계, 요구사항과 API·이벤트 초안, 실행 절차가 저장소의 실제 상태와 일치하는지 확인한다.
+        팀에서 확정하지 않은 경로·필드·상태 코드·이벤트·WBS 번호와 검증하지 않은 결과를 확정으로 표시하는지 검토한다.
+knowledge_base:
+  code_guidelines:
+    enabled: true
+    filePatterns:
+      - "AGENTS.md"
+      - "docs/project-context.md"
+      - "docs/architecture/overview.md"
+      - "docs/api/README.md"
