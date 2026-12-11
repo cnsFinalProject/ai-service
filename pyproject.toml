@@ -1,0 +1,43 @@
+[project]
+name = "ai-service"
+version = "0.0.1"
+description = "바로바로 상환 일정 도우미 (ai-service)"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    # 웹
+    "fastapi>=0.115",
+    "uvicorn[standard]>=0.30",
+    "pydantic-settings>=2.4",
+    # Agent
+    "langchain>=1.0",
+    "langchain-openai>=1.0",
+    "langgraph-checkpoint-postgres>=2.0",
+    # DB (PostgreSQL 16 + pgvector)
+    "sqlalchemy>=2.0",
+    "alembic>=1.13",
+    "psycopg[binary]>=3.2",
+    "pgvector>=0.3",
+    # 다른 서비스 호출
+    "httpx>=0.27",
+    "tenacity>=9.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0",
+    "ruff>=0.6",
+]
+
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+include = ["app*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"

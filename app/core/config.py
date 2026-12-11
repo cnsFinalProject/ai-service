@@ -1,0 +1,20 @@
+from functools import lru_cache
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    """환경 변수 → 설정. 로컬은 .env, 배포는 실행 환경에서 주입."""
+
+    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+
+    app_name: str = "ai-service"
+    database_url: str = "postgresql+psycopg://ai:ai@localhost:5433/ai"
+    openai_api_key: str = ""
+    contract_base_url: str = "http://localhost:8081"
+    trade_base_url: str = "http://localhost:8082"
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()
