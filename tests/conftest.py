@@ -1,4 +1,5 @@
 import os
+from contextlib import contextmanager
 
 import pytest
 from langgraph.checkpoint.postgres import PostgresSaver
@@ -8,12 +9,9 @@ from sqlalchemy.orm import sessionmaker
 from app.db.session import create_checkpoint_tables
 
 
-@pytest.fixture
-def sessions():
-    """infra 레포의 ai DDL을 넣어 둔 시험용 DB. 주소가 없으면 건너뛴다."""
-    url = os.getenv("TEST_DATABASE_URL")
-    if not url:
-        pytest.skip("TEST_DATABASE_URL이 없다")
+@contextmanager
+def clean_database(url: str):
+    """infra 레포의 ai DDL을 넣어 둔 시험용 DB를 비우고 연다. 평가 실행기도 같이 쓴다."""
     engine = create_engine(url)
     # 시험마다 표를 비운다. 개발 DB를 잘못 가리켜 지우는 일을 막는다
     assert engine.url.database.endswith("_test"), "이름이 _test로 끝나는 DB만 쓴다"
@@ -28,6 +26,16 @@ def sessions():
         )
     yield sessionmaker(engine)
     engine.dispose()
+
+
+@pytest.fixture
+def sessions():
+    """시험용 DB. 주소가 없으면 건너뛴다."""
+    url = os.getenv("TEST_DATABASE_URL")
+    if not url:
+        pytest.skip("TEST_DATABASE_URL이 없다")
+    with clean_database(url) as sessions:
+        yield sessions
 
 
 @pytest.fixture
