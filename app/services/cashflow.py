@@ -1,7 +1,10 @@
-"""거래내역을 월별 입금 합계로 줄인다. 거래 한 줄씩은 LLM에 보내지 않는다."""
+"""거래내역을 월별 입금 합계로 줄이고, 갚을 돈이 처음 모자라는 달을 찾는다. LLM을 부르지 않는다."""
 
+from collections import Counter
 from collections.abc import Iterable
 from datetime import date
+
+from app.clients.fake import FakeBackend
 
 
 def last_full_months(today: date, count: int = 3) -> list[str]:
@@ -18,3 +21,60 @@ def monthly_income(transactions: Iterable[dict], months: list[str]) -> dict[str,
         if t["direction"] == "IN" and not t["isBarobaro"] and month in totals:
             totals[month] += t["amount"]
     return totals
+
+
+def read_cashflow(backend: FakeBackend, user_id: int, today: date) -> dict:
+    """지금 잔액과 최근 3달의 월별 입금 합계. 거래 한 줄씩은 여기서 버린다."""
+    months = last_full_months(today)
+    transactions, cursor = [], None
+    while True:
+        page = backend.transactions_page(user_id, f"{months[0]}-01", today.isoformat(), cursor)
+        transactions += page["items"]
+        cursor = page["nextCursor"]
+        if cursor is None:
+            break
+    return {
+        "balance": backend.repayment_outlook(user_id)["balance"],
+        "monthlyIn": monthly_income(transactions, months),
+    }
+
+
+def remaining(installment: dict) -> int:
+    """회차 하나의 남은 돈. 송금 처리 중인 돈(pendingAmount)은 이미 낸 것으로 본다."""
+    return installment["amount"] - installment["paidAmount"] - installment["pendingAmount"]
+
+
+def find_shortfall(
+    backend: FakeBackend, user_id: int, today: date, changed: dict[int, list[dict]] | None = None
+) -> dict | None:
+    """빌린 약속을 모두 합쳐 처음 모자라는 달과 금액. None이면 모자람이 없어 LLM을 부르지 않는다.
+
+    changed를 주면 그 약속만 바꾼 일정({no, due, amount} 줄)으로 계산한다.
+    """
+    dues = []
+    for contract_id in (c["contractId"] for c in backend.borrowed_contracts(user_id)):
+        if changed and contract_id in changed:
+            dues += [(row["due"], row["amount"]) for row in changed[contract_id]]
+        else:
+            items = backend.remaining_installments(contract_id)
+            dues += [(i["due"], remaining(i)) for i in items]
+    return first_shortfall(read_cashflow(backend, user_id, today), dues, today)
+
+
+def first_shortfall(cashflow: dict, dues: Iterable[tuple[str, int]], today: date) -> dict | None:
+    # shortcut: 달 단위로만 본다. 같은 달 안에서 갚는 날이 입금일보다 빠른 경우는 못 잡는다,
+    # 날짜별 예상 입금이 정해지면 일 단위로 바꾼다
+    this_month = f"{today:%Y-%m}"
+    owed = Counter()
+    for due, amount in dues:
+        owed[max(due[:7], this_month)] += amount  # 연체된 회차는 이번 달에 낼 돈이다
+    # 다음 달부터 최근 3달 평균만큼 들어온다고 본다. 이번 달 입금은 이미 잔액에 있어 더하지 않는다
+    income = sum(cashflow["monthlyIn"].values()) // len(cashflow["monthlyIn"])
+    paid = 0
+    for month in sorted(owed):
+        paid += owed[month]
+        months_ahead = (int(month[:4]) - today.year) * 12 + int(month[5:]) - today.month
+        left = cashflow["balance"] + income * months_ahead - paid
+        if left < 0:
+            return {"month": month, "amount": -left}
+    return None

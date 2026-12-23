@@ -4,7 +4,7 @@ from langchain.tools import ToolRuntime, tool
 
 from app.agent.context import AgentContext
 from app.clients import BackendError
-from app.services.cashflow import last_full_months, monthly_income
+from app.services.cashflow import read_cashflow, remaining
 
 
 @tool
@@ -28,7 +28,7 @@ def get_installments(contract_id: int, runtime: ToolRuntime[AgentContext]) -> di
     return {
         "contractId": contract_id,
         "installments": items,
-        "remainingAmount": sum(i["amount"] - i["paidAmount"] for i in items),
+        "remainingAmount": sum(remaining(i) for i in items),
     }
 
 
@@ -36,17 +36,4 @@ def get_installments(contract_id: int, runtime: ToolRuntime[AgentContext]) -> di
 def get_cashflow_summary(runtime: ToolRuntime[AgentContext]) -> dict:
     """지금 잔액과 최근 3달의 월별 입금 합계를 본다."""
     ctx = runtime.context
-    months = last_full_months(ctx.today)
-    transactions, cursor = [], None
-    while True:
-        page = ctx.backend.transactions_page(
-            ctx.user_id, f"{months[0]}-01", ctx.today.isoformat(), cursor
-        )
-        transactions += page["items"]
-        cursor = page["nextCursor"]
-        if cursor is None:
-            break
-    return {
-        "balance": ctx.backend.repayment_outlook(ctx.user_id)["balance"],
-        "monthlyIn": monthly_income(transactions, months),
-    }
+    return read_cashflow(ctx.backend, ctx.user_id, ctx.today)
