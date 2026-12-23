@@ -11,6 +11,7 @@ from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
 from app.agent.context import AgentContext
 from app.agent.loop import build_agent
 from app.agent.tools.read import get_cashflow_summary, get_installments, list_my_contracts
+from app.agent.tools.rejections import search_past_rejections
 from app.agent.tools.save import DraftCheckFailed, save_draft
 from app.agent.tools.simulate import simulate_schedule
 from app.clients import BackendError
@@ -87,9 +88,10 @@ def test_loop_reads_then_saves():
 
 def test_model_cannot_see_or_set_user_id():
     tools = [list_my_contracts, get_installments, get_cashflow_summary]
-    for tool in [*tools, simulate_schedule, save_draft]:
+    for tool in [*tools, search_past_rejections, simulate_schedule, save_draft]:
         assert set(tool.tool_call_schema.model_json_schema().get("properties", {})) <= {
             "contract_id",
+            "query",
             "schedules",
             "plan_id",
             "items",

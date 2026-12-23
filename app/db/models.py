@@ -4,6 +4,7 @@ import uuid
 from datetime import date, datetime
 from typing import ClassVar
 
+from pgvector.sqlalchemy import Vector
 from sqlalchemy import BigInteger, DateTime, FetchedValue, ForeignKey, SmallInteger
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
@@ -114,6 +115,20 @@ class Memory(Base):
         "bss_qstn_sn", ForeignKey("tb_asst_qstn_d.sn")
     )
     updated_at: Mapped[datetime] = db_default("mdfcn_dt")
+
+
+class Rejection(Base):
+    """빌려준 사람이 거절하며 쓴 이유와 그 임베딩. 넣기만 하고 바꾸지 않는다."""
+
+    __tablename__ = "tb_rfsl_msg_embd_d"
+
+    id: Mapped[int] = mapped_column("sn", primary_key=True)
+    change_id: Mapped[int] = mapped_column("chg_dmnd_sn", unique=True)
+    lender_id: Mapped[int] = mapped_column("crdtr_mbr_sn")
+    borrower_id: Mapped[int] = mapped_column("dbtr_mbr_sn")
+    reason: Mapped[str] = mapped_column("rfsl_msg_cn")
+    model_name: Mapped[str] = mapped_column("mdl_nm")
+    vector: Mapped[list[float]] = mapped_column("embd_vctr", Vector(1536))
 
 
 class Draft(Base):

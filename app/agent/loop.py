@@ -20,12 +20,15 @@ from app.agent.context import AgentContext
 from app.agent.state import AssistantState
 from app.agent.tools.ask import ask_user
 from app.agent.tools.read import get_cashflow_summary, get_installments, list_my_contracts
+from app.agent.tools.rejections import search_past_rejections
 from app.agent.tools.save import save_draft
 from app.agent.tools.simulate import simulate_schedule
 from app.clients import BackendError
 
 SYSTEM_PROMPT = """너는 빌린 돈의 상환 일정 변경 요청안을 만드는 도우미다.
 - 약속 목록, 남은 회차, 최근 들어온 돈을 도구로 확인한 뒤 요청안을 만든다.
+- 일정을 정하기 전에 search_past_rejections로 예전 거절 이유를 찾아, 같은 이유로 거절될 일정은 피한다.
+  찾지 못했으면 없는 것으로 보고 이어 간다.
 - 바꿀 일정은 simulate_schedule로 계산한다. checks 셋이 모두 true가 될 때까지 고친다.
 - 셋이 모두 true인 planId를 save_draft로 저장하면 끝난다.
 - 남은 돈 합계와 마지막 갚는 날은 그대로 두고, 날짜를 미루거나 회차를 나누기만 한다.
@@ -100,6 +103,7 @@ def build_agent(model: BaseChatModel, checkpointer: BaseCheckpointSaver | None =
             list_my_contracts,
             get_installments,
             get_cashflow_summary,
+            search_past_rejections,
             simulate_schedule,
             save_draft,
             ask_user,

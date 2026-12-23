@@ -7,7 +7,7 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import func, select, text
 
-from app.api.assistant import get_backend, get_model
+from app.api.assistant import get_backend, get_embedder, get_model
 from app.clients import BackendError
 from app.clients.fake import FakeBackend
 from app.db.models import OutboxEvent, Run, Setting
@@ -38,6 +38,7 @@ def client(sessions, checkpointer, backend):
         get_checkpointer: lambda: checkpointer,
         get_backend: lambda: backend,
         get_model: lambda: FakeModel(messages=iter([READ, *finish()])),
+        get_embedder: lambda: None,
     }
     yield TestClient(app, headers=ME, raise_server_exceptions=False)
     app.dependency_overrides = {}

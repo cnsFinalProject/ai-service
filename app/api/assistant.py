@@ -6,8 +6,9 @@ from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Header
+from langchain_core.embeddings import Embeddings
 from langchain_core.language_models import BaseChatModel
-from langchain_openai import ChatOpenAI
+from langchain_openai import ChatOpenAI, OpenAIEmbeddings
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.types import Command
 from sqlalchemy import func, select
@@ -26,6 +27,7 @@ from app.schemas.assistant import AnswerIn, MemoryIn, RunIn, SettingsIn
 from app.services.cashflow import find_shortfall
 from app.services.latest import can_select, read_latest
 from app.services.memories import get_memory, list_memories, load_memories, remember_answer
+from app.services.rejections import EMBEDDING_MODEL
 from app.services.runs import answer_question, fail, find_same_request, mask, start_run
 from app.services.settings import get_setting, require_on, turn_off, turn_on
 
@@ -48,6 +50,17 @@ def get_model() -> BaseChatModel:
     return ChatOpenAI(model=settings.openai_model, api_key=settings.openai_api_key, timeout=20)
 
 
+def get_embedder() -> Embeddings:
+    # 원문을 그대로 보낸다. 기본값은 토큰으로 자르려고 실행 중에 토큰 표를 내려받는다
+    return OpenAIEmbeddings(
+        model=EMBEDDING_MODEL,
+        api_key=get_settings().openai_api_key,
+        check_embedding_ctx_length=False,
+        timeout=5,
+        max_retries=1,
+    )
+
+
 @lru_cache
 def get_backend() -> FakeBackend:
     return FakeBackend()
@@ -62,6 +75,7 @@ Sessions = Annotated[sessionmaker[Session], Depends(get_sessions)]
 Backend = Annotated[FakeBackend, Depends(get_backend)]
 Today = Annotated[date, Depends(get_today)]
 Model = Annotated[BaseChatModel, Depends(get_model)]
+Embedder = Annotated[Embeddings, Depends(get_embedder)]
 Checkpointer = Annotated[BaseCheckpointSaver, Depends(get_checkpointer)]
 
 
@@ -98,6 +112,7 @@ def create_run(
     backend: Backend,
     today: Today,
     model: Model,
+    embedder: Embedder,
     checkpointer: Checkpointer,
 ) -> dict:
     chosen = set(body.contract_ids)
@@ -115,7 +130,7 @@ def create_run(
     if shortfall:
         # shortcut: 이 서버의 스레드에서 돈다. 서버가 죽으면 이어서 돌지 않고 60초 뒤 TIMEOUT이 된다,
         # 실행이 몰려 스레드가 모자라면 작업 큐로 옮긴다
-        context = AgentContext(user_id, today, backend, memories)
+        context = AgentContext(user_id, today, backend, memories, sessions, embedder)
         step = first_request(shortfall, chosen)
         background.add_task(execute, sessions, model, checkpointer, context, run_id, chosen, step)
     return response
@@ -131,6 +146,7 @@ def answer_run(
     backend: Backend,
     today: Today,
     model: Model,
+    embedder: Embedder,
     checkpointer: Checkpointer,
 ) -> dict:
     with sessions.begin() as session:
@@ -143,7 +159,7 @@ def answer_run(
             remember_answer(session, user_id, run.questions[-1])
         chosen = {c.contract_id for c in run.contracts}
         response, run_sn = {"status": run.status}, run.id
-    context = AgentContext(user_id, today, backend, memories)
+    context = AgentContext(user_id, today, backend, memories, sessions, embedder)
     step = Command(resume=answer)
     background.add_task(execute, sessions, model, checkpointer, context, run_sn, chosen, step)
     return response

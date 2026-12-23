@@ -25,6 +25,7 @@ STEP_OF_TOOL = {
     "list_my_contracts": STEPS[0],
     "get_installments": STEPS[1],
     "get_cashflow_summary": STEPS[2],
+    "search_past_rejections": STEPS[2],
 }
 
 

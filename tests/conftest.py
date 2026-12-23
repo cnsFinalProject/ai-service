@@ -22,7 +22,7 @@ def sessions():
         connection.execute(
             text(
                 "TRUNCATE tb_asst_stng_m, tb_asst_mmry_m, tb_asst_excn_t, tb_otbx_evt_t,"
-                " tb_asst_lack_idnty_l, tb_prcs_evt_l,"
+                " tb_asst_lack_idnty_l, tb_prcs_evt_l, tb_rfsl_msg_embd_d,"
                 " checkpoints, checkpoint_blobs, checkpoint_writes CASCADE"
             )
         )
