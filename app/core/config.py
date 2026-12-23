@@ -13,6 +13,7 @@ class Settings(BaseSettings):
     admin_database_url: str = ""  # 켜질 때 도우미 상태 표를 만드는 계정. 비어 있으면 건너뛴다
     openai_api_key: str = ""
     openai_model: str = ""
+    openai_fallback_model: str = ""  # 비어 있으면 예비 모델 없이 돈다
     kafka_bootstrap_servers: str = ""  # 비어 있으면 Kafka 없이 뜬다
     contract_base_url: str = "http://localhost:8081"
     trade_base_url: str = "http://localhost:8082"

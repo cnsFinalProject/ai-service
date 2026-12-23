@@ -18,6 +18,7 @@ from app.agent.context import AgentContext
 from app.agent.loop import first_request
 from app.agent.runner import execute
 from app.agent.tools.ask import UNKNOWN
+from app.clients import RetryingReads
 from app.clients.fake import TODAY, FakeBackend
 from app.core.config import get_settings
 from app.core.errors import AppError
@@ -46,8 +47,19 @@ def get_model() -> BaseChatModel:
     settings = get_settings()
     if not (settings.openai_api_key and settings.openai_model):
         raise RuntimeError("OPENAI_API_KEY와 OPENAI_MODEL이 있어야 도우미를 실행할 수 있다")
-    # 호출 한 번은 20초까지만 기다린다. 실행 전체는 60초다
-    return ChatOpenAI(model=settings.openai_model, api_key=settings.openai_api_key, timeout=20)
+    return _chat_model(settings.openai_model)
+
+
+@lru_cache
+def get_fallback_model() -> BaseChatModel | None:
+    """기본 모델이 끝내 실패했을 때 부를 모델. 설정이 비어 있으면 없이 돈다."""
+    name = get_settings().openai_fallback_model
+    return _chat_model(name) if name else None
+
+
+def _chat_model(name: str) -> ChatOpenAI:
+    # 호출 한 번은 20초까지만 기다린다. 실행 전체는 60초다. 재시도는 루프의 미들웨어가 한다
+    return ChatOpenAI(model=name, api_key=get_settings().openai_api_key, timeout=20, max_retries=0)
 
 
 def get_embedder() -> Embeddings:
@@ -63,7 +75,7 @@ def get_embedder() -> Embeddings:
 
 @lru_cache
 def get_backend() -> FakeBackend:
-    return FakeBackend()
+    return RetryingReads(FakeBackend())
 
 
 def get_today() -> date:
@@ -75,6 +87,7 @@ Sessions = Annotated[sessionmaker[Session], Depends(get_sessions)]
 Backend = Annotated[FakeBackend, Depends(get_backend)]
 Today = Annotated[date, Depends(get_today)]
 Model = Annotated[BaseChatModel, Depends(get_model)]
+Fallback = Annotated[BaseChatModel | None, Depends(get_fallback_model)]
 Embedder = Annotated[Embeddings, Depends(get_embedder)]
 Checkpointer = Annotated[BaseCheckpointSaver, Depends(get_checkpointer)]
 
@@ -112,6 +125,7 @@ def create_run(
     backend: Backend,
     today: Today,
     model: Model,
+    fallback: Fallback,
     embedder: Embedder,
     checkpointer: Checkpointer,
 ) -> dict:
@@ -132,7 +146,9 @@ def create_run(
         # 실행이 몰려 스레드가 모자라면 작업 큐로 옮긴다
         context = AgentContext(user_id, today, backend, memories, sessions, embedder)
         step = first_request(shortfall, chosen)
-        background.add_task(execute, sessions, model, checkpointer, context, run_id, chosen, step)
+        background.add_task(
+            execute, sessions, model, checkpointer, context, run_id, chosen, step, fallback
+        )
     return response
 
 
@@ -146,6 +162,7 @@ def answer_run(
     backend: Backend,
     today: Today,
     model: Model,
+    fallback: Fallback,
     embedder: Embedder,
     checkpointer: Checkpointer,
 ) -> dict:
@@ -161,7 +178,9 @@ def answer_run(
         response, run_sn = {"status": run.status}, run.id
     context = AgentContext(user_id, today, backend, memories, sessions, embedder)
     step = Command(resume=answer)
-    background.add_task(execute, sessions, model, checkpointer, context, run_sn, chosen, step)
+    background.add_task(
+        execute, sessions, model, checkpointer, context, run_sn, chosen, step, fallback
+    )
     return response
 
 

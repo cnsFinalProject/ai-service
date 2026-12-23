@@ -6,6 +6,7 @@ from datetime import UTC, datetime, timedelta
 from langchain.agents.middleware.model_call_limit import ModelCallLimitExceededError
 from langchain.agents.middleware.tool_call_limit import ToolCallLimitExceededError
 from langchain.messages import AIMessage, ToolMessage
+from langchain_core.exceptions import ModelError
 from langchain_core.language_models import BaseChatModel
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.types import Command
@@ -37,6 +38,7 @@ def execute(
     run_id: int,
     chosen: set[int],
     step: dict | Command,
+    fallback: BaseChatModel | None = None,
 ) -> None:
     """끝까지 돌리거나, 사용자에게 물을 것이 생기면 질문을 남기고 멈춘다."""
     thread_id, waiting = None, False
@@ -44,7 +46,7 @@ def execute(
         with sessions() as session:
             thread_id = str(session.get_one(Run, run_id).run_id)
         state = {}
-        for state in stream_draft(model, checkpointer, thread_id, context, step):
+        for state in stream_draft(model, checkpointer, thread_id, context, step, fallback):
             if not _record(sessions, run_id, state):
                 return
         if asked := state.get("__interrupt__"):
@@ -61,7 +63,7 @@ def execute(
         _fail(sessions, run_id, "CHECK_FAILED")
     except (ModelCallLimitExceededError, ToolCallLimitExceededError):
         _fail(sessions, run_id, "LIMIT_EXCEEDED")
-    except OpenAIError as e:
+    except (ModelError, OpenAIError) as e:
         # 오류 글에 프롬프트가 섞일 수 있어 종류만 남긴다
         log.error("실행 %s: 모델 호출 실패 %s", run_id, type(e).__name__)
         _fail(sessions, run_id, "MODEL_ERROR")
@@ -100,7 +102,7 @@ def _record(sessions: sessionmaker[Session], run_id: int, state: dict) -> bool:
         if run is None:
             return False
         _write_progress(run, state)
-        # shortcut: 단계 사이에서만 시간을 본다, 모델 호출 자체의 제한 시간은 실제 모델을 붙일 때 건다
+        # shortcut: 단계 사이에서만 시간을 본다, 모델 호출 한 번(20초)이 걸친 만큼 늦게 끝난다
         if datetime.now(UTC) - working_since(run) > timedelta(seconds=RUN_SECONDS):
             fail(session, run, "TIMEOUT")
             return False

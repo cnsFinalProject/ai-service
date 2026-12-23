@@ -6,12 +6,15 @@ from collections.abc import Iterator
 from langchain.agents import create_agent
 from langchain.agents.middleware import (
     ModelCallLimitMiddleware,
+    ModelFallbackMiddleware,
+    ModelRetryMiddleware,
     ToolCallLimitMiddleware,
     before_model,
     wrap_model_call,
     wrap_tool_call,
 )
 from langchain.messages import AIMessage, ToolMessage
+from langchain_core.exceptions import ModelError, ModelTimeoutError
 from langchain_core.language_models import BaseChatModel
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.types import Command
@@ -96,7 +99,24 @@ def _error_message(tool_call: dict, code: str, retryable: bool) -> ToolMessage:
     )
 
 
-def build_agent(model: BaseChatModel, checkpointer: BaseCheckpointSaver | None = None):
+def _worth_retrying(error: Exception) -> bool:
+    """시간 초과는 같은 모델을 다시 부르지 않는다. 20초씩 세 번이면 실행 60초를 다 쓴다."""
+    return (
+        isinstance(error, ModelError)
+        and error.is_retryable
+        and not isinstance(error, ModelTimeoutError)
+    )
+
+
+def build_agent(
+    model: BaseChatModel,
+    checkpointer: BaseCheckpointSaver | None = None,
+    fallback: BaseChatModel | None = None,
+):
+    # 예비 모델이 재시도를 감싸야 모델마다 2번씩 다시 부른다
+    use_fallback = (
+        [ModelFallbackMiddleware(fallback, fallback_on=(ModelError,))] if fallback else []
+    )
     return create_agent(
         model,
         tools=[
@@ -116,6 +136,9 @@ def build_agent(model: BaseChatModel, checkpointer: BaseCheckpointSaver | None =
             # run_limit은 답을 받고 이어 갈 때 0부터 다시 세서 thread_limit을 쓴다
             ModelCallLimitMiddleware(thread_limit=10, exit_behavior="error"),
             ToolCallLimitMiddleware(thread_limit=15, exit_behavior="error"),
+            *use_fallback,
+            # 기본값은 실패를 모델의 답처럼 돌려준다. 예외로 올려야 MODEL_ERROR가 된다
+            ModelRetryMiddleware(max_retries=2, retry_on=_worth_retrying, on_failure="error"),
             return_tool_errors,
         ],
         state_schema=AssistantState,
@@ -138,13 +161,14 @@ def stream_draft(
     thread_id: str,
     context: AgentContext,
     step: dict | Command,
+    fallback: BaseChatModel | None = None,
 ) -> Iterator[dict]:
     """루프를 돌리며 단계마다 지금까지의 상태를 내보낸다. 저장된 요청안은 마지막 상태의 draft.
 
     step은 first_request이거나, 멈춘 곳에서 이어 가는 Command(resume=답)이다.
     사용자에게 물었으면 마지막 상태의 __interrupt__에 질문이 있고, 루프는 checkpointer에 남는다.
     """
-    yield from build_agent(model, checkpointer).stream(
+    yield from build_agent(model, checkpointer, fallback).stream(
         step,
         {"configurable": {"thread_id": thread_id}},
         context=context,
