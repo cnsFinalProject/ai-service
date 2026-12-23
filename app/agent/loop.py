@@ -34,6 +34,8 @@ SYSTEM_PROMPT = """너는 빌린 돈의 상환 일정 변경 요청안을 만드
   찾지 못했으면 없는 것으로 보고 이어 간다.
 - 바꿀 일정은 simulate_schedule로 계산한다. checks 셋이 모두 true가 될 때까지 고친다.
 - 셋이 모두 true인 planId를 save_draft로 저장하면 끝난다.
+- incomeUnknown이 true면 들어올 돈을 몰라 낼 수 있는지 확인하지 못한 것이다. 돈이 들어온다고
+  답한 날 뒤로, 모르면 되도록 늦게 짜서 저장한다. reason에 낼 수 있다고 적지 않는다.
 - 남은 돈 합계와 마지막 갚는 날은 그대로 두고, 날짜를 미루거나 회차를 나누기만 한다.
 - 다음 돈이 언제 들어오는지 조회한 값으로 알 수 없으면 ask_user(NEXT_INCOME_DATE)로 묻는다.
   get_cashflow_summary가 실패했을 때도 묻는다.

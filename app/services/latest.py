@@ -50,7 +50,8 @@ def read_latest(session: Session, user_id: int, backend: FakeBackend, today: dat
         # 이름은 저장하지 않으니 화면을 그릴 때 붙인다
         names = {c["contractId"]: c["lenderName"] for c in view["contracts"]}
         view["run"]["warnings"] = [
-            {**w, "lenderName": names.get(w["contractId"])} for w in run.warnings
+            {**w, "lenderName": names.get(w["contractId"])} if "contractId" in w else w
+            for w in run.warnings
         ]
     return view
 

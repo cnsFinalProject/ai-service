@@ -180,6 +180,18 @@ def test_unread_income_is_asked_and_the_run_goes_on(on, backend, monkeypatch):  
     assert (view["run"]["status"], view["run"]["warnings"]) == ("SUCCEEDED", [])
 
 
+def test_unknown_income_is_saved_with_a_warning(on, backend, monkeypatch):  # noqa: F811
+    broken(backend, monkeypatch, "transactions_page")
+    monkeypatch.setattr(backend, "repayment_outlook", lambda user_id: {"balance": 0})
+    run_id, question_id = ask(on)
+    replies(*finish())
+    assert answer(on, run_id, question_id).status_code == 200
+
+    view = latest(on)
+    assert (view["run"]["status"], view["draft"]["status"]) == ("SUCCEEDED", "READY")
+    assert view["run"]["warnings"] == [{"code": "INCOME_UNKNOWN"}]
+
+
 def test_failed_simulation_ends_the_run_without_a_draft(on, backend, monkeypatch):  # noqa: F811
     broken(backend, monkeypatch, "repayment_outlook")
     replies(READ, *finish())

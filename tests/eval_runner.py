@@ -327,7 +327,7 @@ def _screen(latest: dict, api: dict | None) -> tuple[str, str]:
         return "b7", "거절했어요" if said_no else "24시간 안에 답하지 않았어요"
     if draft and draft["status"] == "SENT":
         return "b8", ""  # 상대가 동의했는지는 contract가 안다. 평가셋의 SENT는 동의한 것뿐이다
-    if draft and run["warnings"]:
+    if draft and any("contractId" in w for w in run["warnings"]):
         return "b5", ""
     if draft:
         return ("b9" if len(draft["items"]) > 1 else "s4"), ""
@@ -450,7 +450,7 @@ def _read_run(run: Run) -> dict:
         "asked": [q.topic for q in run.questions],
         "draft": {
             "status": run.draft.status if run.draft else None,
-            "failed": [f"c{w['contractId']}" for w in run.warnings],
+            "failed": [f"c{w['contractId']}" for w in run.warnings if "contractId" in w],
             "items": [
                 {
                     "contractId": f"c{i.contract_id}",

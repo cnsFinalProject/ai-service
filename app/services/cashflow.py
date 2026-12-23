@@ -61,9 +61,17 @@ def next_income_date(transactions: Iterable[dict], today: date) -> date | None:
         year, month = (year + 1, 1) if month == 12 else (year, month + 1)
 
 
-def read_cashflow(backend: FakeBackend, user_id: int, today: date) -> dict:
-    """지금 잔액과 최근 3달의 월별 입금 합계. 거래 한 줄씩은 여기서 버린다."""
-    transactions = read_transactions(backend, user_id, today)
+def read_cashflow(
+    backend: FakeBackend, user_id: int, today: date, income_required: bool = True
+) -> dict:
+    """지금 잔액과 최근 3달의 월별 입금 합계. 거래 한 줄씩은 여기서 버린다.
+
+    income_required가 False면 거래를 못 읽어도 입금 0으로 돌려준다. 잔액은 늘 읽어야 한다.
+    """
+    if income_required:
+        transactions = read_transactions(backend, user_id, today)
+    else:
+        transactions = try_read([], read_transactions, backend, user_id, today)
     return {
         "balance": backend.repayment_outlook(user_id)["balance"],
         "monthlyIn": monthly_income(transactions, last_full_months(today)),

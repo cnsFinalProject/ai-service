@@ -201,6 +201,24 @@ def test_save_checks_again_with_latest_data():
     assert last_result(*finish(), backend=SentMeanwhile())["code"] == "REPAYMENT_IN_PROGRESS"
 
 
+def test_only_unknown_income_skips_the_payable_check():
+    class Poor(FakeBackend):
+        def repayment_outlook(self, user_id):
+            return {"balance": -10_000_000}
+
+    class PoorWithoutIncome(Poor):
+        def transactions_page(self, *args):
+            return {"items": [], "nextCursor": None}
+
+    simulated = calls(SPLIT)
+    assert last_result(simulated, save(simulated), backend=Poor())["code"] == "CHECK_FAILED"
+
+    result, results = run(*finish(), backend=PoorWithoutIncome())
+    assert results[0]["incomeUnknown"] is True
+    assert results[0]["shortfall"] is not None
+    assert result["draft"]["warnings"] == [{"code": "INCOME_UNKNOWN"}]
+
+
 def test_check_failure_is_fed_back_twice_then_fails():
     late = calls(POSTPONE_LATE)
     # 말만 바꿔 다시 저장해도 같은 일정이면 또 실패로 센다

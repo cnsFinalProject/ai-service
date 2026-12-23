@@ -43,16 +43,20 @@ def make_plan(ctx: AgentContext, after: dict[int, list[dict]]) -> tuple[dict, li
     if reasons:
         return {}, reasons
     dues, unread = read_dues(ctx.backend, ctx.user_id, after)
-    cashflow = read_cashflow(ctx.backend, ctx.user_id, ctx.today)
+    cashflow = read_cashflow(ctx.backend, ctx.user_id, ctx.today, income_required=False)
     shortfall = first_shortfall(cashflow, dues, ctx.today)
+    # 들어올 돈을 모르면 모자란다는 계산도 믿을 수 없다. 막지 않고 경고를 달아 저장한다
+    income_unknown = shortfall is not None and not any(cashflow["monthlyIn"].values())
     return {
         # 저장할 때 숫자 키가 문자열로 바뀌지 않도록 목록으로 둔다
         "schedules": [
             {"contractId": cid, "before": before[cid], "after": after[cid]} for cid in after
         ],
-        "checks": run_checks(before, after, shortfall),
+        "checks": run_checks(before, after, None if income_unknown else shortfall),
         "shortfall": shortfall,
-        "warnings": [{"contractId": cid} for cid in unread],
+        "incomeUnknown": income_unknown,
+        "warnings": [{"contractId": cid} for cid in unread]
+        + ([{"code": "INCOME_UNKNOWN"}] if income_unknown else []),
     }, []
 
 
@@ -73,7 +77,7 @@ def simulate_schedule(
     if reasons:
         return refuse("INVALID_SCHEDULE", reasons)
     plan_id = f"plan-{runtime.tool_call_id}"
-    result = {"planId": plan_id, "checks": plan["checks"], "shortfall": plan["shortfall"]}
+    result = {"planId": plan_id} | {k: plan[k] for k in ("checks", "shortfall", "incomeUnknown")}
     return Command(
         update={
             "plans": {plan_id: plan},
