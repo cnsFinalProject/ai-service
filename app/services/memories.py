@@ -64,6 +64,7 @@ def remember_answer(session: Session, user_id: int, question: Question) -> None:
                 Memory.question: question.text,
                 Memory.value: question.answer,
                 Memory.updated_at: func.now(),
+                Memory.updated_by: f"MBR:{user_id}",
             },
         )
     )

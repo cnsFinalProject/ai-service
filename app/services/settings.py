@@ -39,6 +39,7 @@ def turn_on(session: Session, user_id: int, consent_version: str | None) -> None
                 Setting.consent_version: consent_version,
                 Setting.consented_at: func.now(),
                 Setting.version: Setting.version + 1,
+                Setting.updated_by: f"MBR:{user_id}",
             },
         )
     )

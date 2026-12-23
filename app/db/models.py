@@ -1,6 +1,7 @@
 """infra 레포의 10_ai_db_postgres.sql에 맞춘 모델. 표는 그 DDL이 만들고 여기서는 만들지 않는다."""
 
 import uuid
+from contextvars import ContextVar
 from datetime import date, datetime
 from typing import ClassVar
 
@@ -8,6 +9,14 @@ from pgvector.sqlalchemy import Vector
 from sqlalchemy import BigInteger, DateTime, FetchedValue, ForeignKey, SmallInteger
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
+
+# 지금 일을 시킨 회원. 받은 이벤트 처리와 outbox 보내기처럼 회원이 시키지 않은 일에서는 비어 있다
+acting_user: ContextVar[int | None] = ContextVar("acting_user", default=None)
+
+
+def _author() -> str:
+    user_id = acting_user.get()
+    return "SVC:ai-service" if user_id is None else f"MBR:{user_id}"
 
 
 class Base(DeclarativeBase):
@@ -17,6 +26,10 @@ class Base(DeclarativeBase):
         dict: JSONB,
         list: JSONB,
     }
+
+    created_by: Mapped[str] = mapped_column("frst_rgtr_id", default=_author)
+    # on_conflict_do_update에는 onupdate가 걸리지 않아 set_에 직접 적는다
+    updated_by: Mapped[str] = mapped_column("last_mdfr_id", default=_author, onupdate=_author)
 
 
 def db_default(name: str, *args):

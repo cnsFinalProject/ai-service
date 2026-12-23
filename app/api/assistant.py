@@ -22,7 +22,7 @@ from app.clients import RetryingReads, try_read
 from app.clients.fake import TODAY, FakeBackend
 from app.core.config import get_settings
 from app.core.errors import AppError
-from app.db.models import Run
+from app.db.models import Run, acting_user
 from app.db.session import get_checkpointer, get_sessions
 from app.schemas.assistant import AnswerIn, MemoryIn, RunIn, SettingsIn
 from app.services.cashflow import first_shortfall, read_cashflow, read_dues
@@ -35,11 +35,16 @@ from app.services.settings import get_setting, require_on, turn_off, turn_on
 router = APIRouter(prefix="/api/v1/assistant", tags=["assistant"])
 
 
-def get_user_id(x_user_id: Annotated[str | None, Header()] = None) -> int:
-    """gateway가 토큰을 확인하고 넣어 준 회원 번호."""
+async def get_user_id(x_user_id: Annotated[str | None, Header()] = None) -> int:
+    """gateway가 토큰을 확인하고 넣어 준 회원 번호. 등록자 · 수정자 칸에도 이 회원을 적는다.
+
+    async여야 한다. def면 다른 스레드에서 돌아 acting_user 값이 엔드포인트에 전해지지 않는다.
+    """
     if not (x_user_id and x_user_id.isascii() and x_user_id.isdigit()):
         raise AppError("UNAUTHENTICATED")
-    return int(x_user_id)
+    user_id = int(x_user_id)
+    acting_user.set(user_id)
+    return user_id
 
 
 @lru_cache
