@@ -7,6 +7,14 @@ from app.clients import BackendError
 from app.services.cashflow import read_cashflow, remaining
 
 
+def borrowed_contract(ctx: AgentContext, contract_id: int) -> dict:
+    """계약 번호는 LLM이 고르므로, 이 사용자가 빌린 약속인지 서버가 다시 본다."""
+    for contract in ctx.backend.borrowed_contracts(ctx.user_id):
+        if contract["contractId"] == contract_id:
+            return contract
+    raise BackendError("CONTRACT_NOT_FOUND")
+
+
 @tool
 def list_my_contracts(runtime: ToolRuntime[AgentContext]) -> list[dict]:
     """빌린 약속 목록과 진행 중인 변경 요청, 남은 요청 횟수를 본다."""
@@ -21,9 +29,7 @@ def list_my_contracts(runtime: ToolRuntime[AgentContext]) -> list[dict]:
 def get_installments(contract_id: int, runtime: ToolRuntime[AgentContext]) -> dict:
     """약속 하나의 남은 회차와 남은 돈 합계를 본다. contract_id는 list_my_contracts의 값."""
     ctx = runtime.context
-    # 계약 번호는 LLM이 고르므로, 이 사용자가 빌린 약속인지 서버가 다시 본다
-    if contract_id not in {c["contractId"] for c in ctx.backend.borrowed_contracts(ctx.user_id)}:
-        raise BackendError("CONTRACT_NOT_FOUND")
+    borrowed_contract(ctx, contract_id)
     items = ctx.backend.remaining_installments(contract_id)
     return {
         "contractId": contract_id,
