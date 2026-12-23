@@ -28,9 +28,6 @@ def ask_user(
     SHARE_DELAY: 모자라는 달에 갚을 다른 약속도 같이 미뤄도 되는지. contract_id에 그 약속을 적는다.
     """
     ctx = runtime.context
-    if _answered(runtime.state["messages"]) >= MAX_QUESTIONS:
-        return refuse("QUESTION_LIMIT", ["더 물을 수 없다. 아는 값으로 만든다"])
-
     # 질문 글은 서버가 정한다. LLM이 쓴 글이 사용자 화면에 질문으로 뜨지 않게 한다
     if topic == "NEXT_INCOME_DATE":
         guess = next_income_date(read_transactions(ctx.backend, ctx.user_id, ctx.today), ctx.today)
@@ -53,13 +50,21 @@ def ask_user(
             "text": "다른 약속도 같이 미뤄도 돼요?",
             "chips": ["같이 미뤄도 돼요", "이 약속만 바꿔요", UNKNOWN],
         }
+    memory = ctx.memories.get((question["lenderId"], topic))
+    if memory and not memory.is_past(ctx.today):
+        return {"ok": True, "remembered": str(memory.since), "answer": memory.value}
+    if _asked(runtime.state["messages"]) >= MAX_QUESTIONS:
+        return refuse("QUESTION_LIMIT", ["더 물을 수 없다. 아는 값으로 만든다"])
     # 답이 오면 이 함수가 처음부터 다시 돈다. 여기까지는 읽기만 해야 한다
     return {"ok": True, "answer": interrupt(question)}
 
 
-def _answered(messages: list) -> int:
+def _asked(messages: list) -> int:
+    """사용자에게 실제로 물은 횟수. 기억한 답("remembered")은 세지 않는다."""
     return sum(
-        isinstance(m, ToolMessage) and m.name == "ask_user" and m.content.startswith('{"ok": true')
+        isinstance(m, ToolMessage)
+        and m.name == "ask_user"
+        and m.content.startswith('{"ok": true, "answer"')
         for m in messages
     )
 

@@ -1,4 +1,4 @@
-"""앱용 API (API-AI-01 ~ 05, 07). gateway가 /api/v1을 떼지 않고 넘긴다."""
+"""앱용 API (API-AI-01 ~ 05, 07, 09 ~ 11). gateway가 /api/v1을 떼지 않고 넘긴다."""
 
 from datetime import date
 from functools import lru_cache
@@ -10,21 +10,23 @@ from langchain_core.language_models import BaseChatModel
 from langchain_openai import ChatOpenAI
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.types import Command
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.agent.context import AgentContext
 from app.agent.loop import first_request
 from app.agent.runner import execute
+from app.agent.tools.ask import UNKNOWN
 from app.clients.fake import TODAY, FakeBackend
 from app.core.config import get_settings
 from app.core.errors import AppError
 from app.db.models import Run
 from app.db.session import get_checkpointer, get_sessions
-from app.schemas.assistant import AnswerIn, RunIn, SettingsIn
+from app.schemas.assistant import AnswerIn, MemoryIn, RunIn, SettingsIn
 from app.services.cashflow import find_shortfall
 from app.services.latest import can_select, read_latest
-from app.services.runs import answer_question, fail, find_same_request, start_run
+from app.services.memories import get_memory, list_memories, load_memories, remember_answer
+from app.services.runs import answer_question, fail, find_same_request, mask, start_run
 from app.services.settings import get_setting, require_on, turn_off, turn_on
 
 router = APIRouter(prefix="/api/v1/assistant", tags=["assistant"])
@@ -109,10 +111,11 @@ def create_run(
         shortfall = find_shortfall(backend, user_id, today)
         run = start_run(session, user_id, idempotency_key, chosen, no_shortfall=shortfall is None)
         response, run_id = _started(run), run.id
+        memories = load_memories(session, user_id)
     if shortfall:
         # shortcut: 이 서버의 스레드에서 돈다. 서버가 죽으면 이어서 돌지 않고 60초 뒤 TIMEOUT이 된다,
         # 실행이 몰려 스레드가 모자라면 작업 큐로 옮긴다
-        context = AgentContext(user_id, today, backend)
+        context = AgentContext(user_id, today, backend, memories)
         step = first_request(shortfall, chosen)
         background.add_task(execute, sessions, model, checkpointer, context, run_id, chosen, step)
     return response
@@ -132,10 +135,16 @@ def answer_run(
 ) -> dict:
     with sessions.begin() as session:
         run = _lock_mine(session, run_id, user_id)
+        # 기억하기 전에 읽는다. 이 답까지 기억으로 넘기면 멈춘 질문이 답을 받지 않고 지나간다
+        memories = load_memories(session, user_id)
         answer = answer_question(run, body.question_id, body.value, body.remember)
+        # 「잘 모르겠어요」를 기억하면 다음부터 영영 묻지 않는다
+        if body.remember and answer != UNKNOWN:
+            remember_answer(session, user_id, run.questions[-1])
         chosen = {c.contract_id for c in run.contracts}
         response, run_sn = {"status": run.status}, run.id
-    context, step = AgentContext(user_id, today, backend), Command(resume=answer)
+    context = AgentContext(user_id, today, backend, memories)
+    step = Command(resume=answer)
     background.add_task(execute, sessions, model, checkpointer, context, run_sn, chosen, step)
     return response
 
@@ -148,6 +157,31 @@ def stop_run(run_id: UUID, user_id: UserId, sessions: Sessions) -> dict:
             raise AppError("INVALID_STATE", status=run.status)
         fail(session, run, "STOPPED_BY_USER")
         return _started(run)
+
+
+@router.get("/memories")
+def read_memories(user_id: UserId, sessions: Sessions, backend: Backend) -> dict:
+    with sessions() as session:
+        return {"memories": list_memories(session, user_id, backend)}
+
+
+@router.put("/memories/{memory_id}")
+def change_memory(memory_id: UUID, body: MemoryIn, user_id: UserId, sessions: Sessions) -> dict:
+    with sessions.begin() as session:
+        memory = get_memory(session, user_id, memory_id)
+        memory.value, memory.updated_at = mask(body.value), func.now()
+        session.flush()
+        return {
+            "memoryId": memory.memory_id,
+            "value": memory.value,
+            "updatedAt": memory.updated_at,
+        }
+
+
+@router.delete("/memories/{memory_id}", status_code=204)
+def delete_memory(memory_id: UUID, user_id: UserId, sessions: Sessions) -> None:
+    with sessions.begin() as session:
+        session.delete(get_memory(session, user_id, memory_id))
 
 
 def _lock_mine(session: Session, run_id: UUID, user_id: int) -> Run:

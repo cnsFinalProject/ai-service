@@ -98,6 +98,24 @@ class Question(Base):
     answered_at: Mapped[datetime | None] = mapped_column("rspns_dt")
 
 
+class Memory(Base):
+    """「이 답 기억하기」로 남긴 답. (빌린 사람, 빌려준 사람, 질문 종류)마다 한 줄이다."""
+
+    __tablename__ = "tb_asst_mmry_m"
+
+    id: Mapped[int] = mapped_column("sn", primary_key=True)
+    memory_id: Mapped[uuid.UUID] = db_default("rls_id")
+    user_id: Mapped[int] = mapped_column("mbr_sn")
+    lender_id: Mapped[int | None] = mapped_column("crdtr_mbr_sn")
+    topic: Mapped[str] = mapped_column("tpc_cd")
+    question: Mapped[str] = mapped_column("qstn_cn")
+    value: Mapped[str] = mapped_column("vl")
+    first_question_id: Mapped[int | None] = mapped_column(
+        "bss_qstn_sn", ForeignKey("tb_asst_qstn_d.sn")
+    )
+    updated_at: Mapped[datetime] = db_default("mdfcn_dt")
+
+
 class Draft(Base):
     """실행이 만든 요청안."""
 

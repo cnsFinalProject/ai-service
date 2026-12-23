@@ -1,11 +1,11 @@
 """도우미 켜기 · 끄기(tb_asst_stng_m). 커밋은 부르는 쪽이 한다."""
 
-from sqlalchemy import func, select, text
+from sqlalchemy import delete, func, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
 from app.core.errors import AppError
-from app.db.models import Run, Setting
+from app.db.models import Memory, Run, Setting
 from app.services.runs import fail
 
 
@@ -45,13 +45,14 @@ def turn_on(session: Session, user_id: int, consent_version: str | None) -> None
 
 
 def turn_off(session: Session, user_id: int) -> None:
-    """끄고, 기억을 지우고, 돌고 있던 실행도 멈춘다. 동의 없이 거래내역을 더 읽지 않게 한다."""
+    """끄고, 돌고 있던 실행을 멈추고, 기억을 지운다. 동의 없이 거래내역을 더 읽지 않게 한다."""
     setting = session.scalar(select(Setting).where(Setting.user_id == user_id).with_for_update())
     if setting is None:
         return
     setting.enabled = False
     setting.version += 1
-    session.execute(text("DELETE FROM tb_asst_mmry_m WHERE mbr_sn = :id"), {"id": user_id})
     active = select(Run).where(Run.user_id == user_id, Run.status.in_(["RUNNING", "NEEDS_USER"]))
     for run in session.scalars(active.with_for_update()):
         fail(session, run, "STOPPED_BY_USER")
+    # 실행을 멈춘 뒤에 지운다. 먼저 지우면 그 사이에 온 답이 기억으로 남는다
+    session.execute(delete(Memory).where(Memory.user_id == user_id))

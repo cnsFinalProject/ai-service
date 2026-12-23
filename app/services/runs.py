@@ -76,12 +76,17 @@ def working_since(run: Run) -> datetime:
     return run.questions[-1].answered_at if run.questions else run.started_at
 
 
+def mask(value: str) -> str:
+    """계좌번호처럼 긴 번호는 저장하지도 LLM에 보내지도 않는다."""
+    return LONG_NUMBER.sub("***", value)
+
+
 def answer_question(run: Run, question_id: UUID, value: str, remember: bool) -> str:
     """기다리던 질문에 답을 남기고 다시 RUNNING으로 바꾼다. 루프에 넘길 답을 돌려준다."""
     if run.status != "NEEDS_USER" or run.questions[-1].question_id != question_id:
         raise AppError("INVALID_STATE", status=run.status)
     question = run.questions[-1]
-    question.answer = LONG_NUMBER.sub("***", value)
+    question.answer = mask(value)
     question.remember = remember
     question.answered_at = datetime.now(UTC)
     run.status = "RUNNING"
