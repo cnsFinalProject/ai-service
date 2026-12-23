@@ -15,6 +15,8 @@ def sessions():
     # 시험마다 표를 비운다. 개발 DB를 잘못 가리켜 지우는 일을 막는다
     assert engine.url.database.endswith("_test"), "이름이 _test로 끝나는 DB만 쓴다"
     with engine.begin() as connection:
-        connection.execute(text("TRUNCATE tb_asst_excn_t, tb_otbx_evt_t CASCADE"))
+        connection.execute(
+            text("TRUNCATE tb_asst_stng_m, tb_asst_mmry_m, tb_asst_excn_t, tb_otbx_evt_t CASCADE")
+        )
     yield sessionmaker(engine)
     engine.dispose()

@@ -11,6 +11,7 @@ class Settings(BaseSettings):
     app_name: str = "ai-service"
     database_url: str = "postgresql+psycopg://ai:ai@localhost:5433/ai"
     openai_api_key: str = ""
+    openai_model: str = ""
     contract_base_url: str = "http://localhost:8081"
     trade_base_url: str = "http://localhost:8082"
 

@@ -1,4 +1,130 @@
-from fastapi import APIRouter
+"""앱용 API (API-AI-01 ~ 04, 07). gateway가 /api/v1을 떼지 않고 넘긴다."""
 
-# 앱용 API (API-AI-01 ~ 11). 엔드포인트는 명세 확정 후 추가.
-router = APIRouter(prefix="/assistant", tags=["assistant"])
+from datetime import date
+from functools import lru_cache
+from typing import Annotated
+from uuid import UUID
+
+from fastapi import APIRouter, BackgroundTasks, Depends, Header
+from langchain_core.language_models import BaseChatModel
+from langchain_openai import ChatOpenAI
+from sqlalchemy import select
+from sqlalchemy.orm import Session, sessionmaker
+
+from app.agent.context import AgentContext
+from app.agent.runner import execute
+from app.clients.fake import TODAY, FakeBackend
+from app.core.config import get_settings
+from app.core.errors import AppError
+from app.db.models import Run
+from app.db.session import get_sessions
+from app.schemas.assistant import RunIn, SettingsIn
+from app.services.cashflow import find_shortfall
+from app.services.latest import can_select, read_latest
+from app.services.runs import fail, find_same_request, start_run
+from app.services.settings import get_setting, require_on, turn_off, turn_on
+
+router = APIRouter(prefix="/api/v1/assistant", tags=["assistant"])
+
+
+def get_user_id(x_user_id: Annotated[str | None, Header()] = None) -> int:
+    """gateway가 토큰을 확인하고 넣어 준 회원 번호."""
+    if not (x_user_id and x_user_id.isascii() and x_user_id.isdigit()):
+        raise AppError("UNAUTHENTICATED")
+    return int(x_user_id)
+
+
+@lru_cache
+def get_model() -> BaseChatModel:
+    settings = get_settings()
+    if not (settings.openai_api_key and settings.openai_model):
+        raise RuntimeError("OPENAI_API_KEY와 OPENAI_MODEL이 있어야 도우미를 실행할 수 있다")
+    # 호출 한 번은 20초까지만 기다린다. 실행 전체는 60초다
+    return ChatOpenAI(model=settings.openai_model, api_key=settings.openai_api_key, timeout=20)
+
+
+@lru_cache
+def get_backend() -> FakeBackend:
+    return FakeBackend()
+
+
+def get_today() -> date:
+    return TODAY
+
+
+UserId = Annotated[int, Depends(get_user_id)]
+Sessions = Annotated[sessionmaker[Session], Depends(get_sessions)]
+Backend = Annotated[FakeBackend, Depends(get_backend)]
+Today = Annotated[date, Depends(get_today)]
+Model = Annotated[BaseChatModel, Depends(get_model)]
+
+
+@router.get("/settings")
+def read_settings(user_id: UserId, sessions: Sessions) -> dict:
+    with sessions() as session:
+        return get_setting(session, user_id)
+
+
+@router.put("/settings")
+def change_settings(body: SettingsIn, user_id: UserId, sessions: Sessions) -> dict:
+    with sessions.begin() as session:
+        if body.enabled:
+            turn_on(session, user_id, body.consent_version)
+        else:
+            turn_off(session, user_id)
+        session.flush()
+        return get_setting(session, user_id)
+
+
+@router.get("/runs/latest")
+def latest(user_id: UserId, sessions: Sessions, backend: Backend, today: Today) -> dict:
+    with sessions.begin() as session:
+        return read_latest(session, user_id, backend, today)
+
+
+@router.post("/runs", status_code=202)
+def create_run(
+    body: RunIn,
+    idempotency_key: Annotated[UUID, Header()],
+    background: BackgroundTasks,
+    user_id: UserId,
+    sessions: Sessions,
+    backend: Backend,
+    today: Today,
+    model: Model,
+) -> dict:
+    chosen = set(body.contract_ids)
+    with sessions.begin() as session:
+        require_on(session, user_id)
+        if same := find_same_request(session, user_id, idempotency_key, chosen):
+            return _started(same)
+        selectable = {c["contractId"] for c in backend.borrowed_contracts(user_id) if can_select(c)}
+        if not chosen <= selectable:
+            raise AppError("CONTRACT_NOT_SELECTABLE")
+        shortfall = find_shortfall(backend, user_id, today)
+        run = start_run(session, user_id, idempotency_key, chosen, no_shortfall=shortfall is None)
+        response, run_id = _started(run), run.id
+    if shortfall:
+        # shortcut: 이 서버의 스레드에서 돈다. 서버가 죽으면 이어서 돌지 않고 60초 뒤 TIMEOUT이 된다,
+        # 실행이 몰려 스레드가 모자라면 작업 큐로 옮긴다
+        context = AgentContext(user_id, today, backend)
+        background.add_task(execute, sessions, model, context, run_id, shortfall, chosen)
+    return response
+
+
+@router.post("/runs/{run_id}/stop")
+def stop_run(run_id: UUID, user_id: UserId, sessions: Sessions) -> dict:
+    with sessions.begin() as session:
+        run = session.scalar(
+            select(Run).where(Run.run_id == run_id, Run.user_id == user_id).with_for_update()
+        )
+        if run is None:
+            raise AppError("RUN_NOT_FOUND")
+        if run.status not in ("RUNNING", "NEEDS_USER"):
+            raise AppError("INVALID_STATE", status=run.status)
+        fail(session, run, "STOPPED_BY_USER")
+        return _started(run)
+
+
+def _started(run: Run) -> dict:
+    return {"runId": run.run_id, "status": run.status}

@@ -23,6 +23,19 @@ def db_default(name: str, *args):
     return mapped_column(name, *args, server_default=FetchedValue())
 
 
+class Setting(Base):
+    """도우미 설정. 회원당 한 줄이고, 줄이 없으면 꺼짐이다."""
+
+    __tablename__ = "tb_asst_stng_m"
+
+    id: Mapped[int] = mapped_column("sn", primary_key=True)
+    user_id: Mapped[int] = mapped_column("mbr_sn")
+    enabled: Mapped[bool] = mapped_column("use_yn")
+    consent_version: Mapped[str | None] = mapped_column("agre_ver")
+    consented_at: Mapped[datetime | None] = mapped_column("agre_dt")
+    version: Mapped[int] = db_default("ver")
+
+
 class Run(Base):
     """도우미 실행 한 번."""
 

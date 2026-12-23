@@ -10,10 +10,11 @@ from sqlalchemy import select
 from app.agent.context import AgentContext
 from app.agent.runner import execute
 from app.clients.fake import FakeBackend
+from app.core.errors import AppError
 from app.db.models import OutboxEvent, Run
 from app.services.cashflow import find_shortfall
 from app.services.drafts import build_draft
-from app.services.runs import RunError, fail, find_same_request, lock_running, start_run
+from app.services.runs import fail, find_same_request, lock_running, start_run
 from tests.test_agent_loop import POSTPONE_LATE, TEXT, FakeModel, calls, finish, save
 
 TODAY = date(2027, 2, 21)
@@ -125,11 +126,11 @@ def test_one_active_run_and_idempotency(sessions):
     with sessions() as session:
         assert find_same_request(session, 7, key, {1}).id == first
         assert find_same_request(session, 7, uuid4(), {1}) is None
-        with pytest.raises(RunError, match="IDEMPOTENCY_KEY_REUSED"):
+        with pytest.raises(AppError, match="IDEMPOTENCY_KEY_REUSED"):
             find_same_request(session, 7, key, {1, 2})
-    with pytest.raises(RunError, match="REQUEST_IN_PROGRESS"):
+    with pytest.raises(AppError, match="REQUEST_IN_PROGRESS"):
         start(sessions, key)
-    with pytest.raises(RunError, match="RUN_IN_PROGRESS"):
+    with pytest.raises(AppError, match="RUN_IN_PROGRESS"):
         start(sessions)
 
 

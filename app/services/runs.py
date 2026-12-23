@@ -7,6 +7,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.core.errors import AppError
 from app.db.models import Draft, OutboxEvent, Run, RunContract
 
 RUN_SECONDS = 60
@@ -19,21 +20,13 @@ STEPS = [
 ]
 
 
-class RunError(Exception):
-    """실행을 시작할 수 없다. code는 API 오류 코드와 같다."""
-
-    def __init__(self, code: str):
-        super().__init__(code)
-        self.code = code
-
-
 def find_same_request(
     session: Session, user_id: int, key: UUID, contract_ids: set[int]
 ) -> Run | None:
     """같은 Idempotency-Key로 이미 시작한 실행. 내용이 다르면 거절한다."""
     run = session.scalar(select(Run).where(Run.user_id == user_id, Run.idempotency_key == key))
     if run and (run.kind != "CREATE" or {c.contract_id for c in run.contracts} != contract_ids):
-        raise RunError("IDEMPOTENCY_KEY_REUSED")
+        raise AppError("IDEMPOTENCY_KEY_REUSED")
     return run
 
 
@@ -58,10 +51,10 @@ def start_run(
     except IntegrityError as e:
         constraint = e.orig.diag.constraint_name
         if constraint == "uq_asst_excn_mbr_sn_actvtn":
-            raise RunError("RUN_IN_PROGRESS") from e
+            raise AppError("RUN_IN_PROGRESS") from e
         if constraint == "uk_asst_excn_mbr_sn_idem_key":
             # 같은 요청 둘이 거의 동시에 왔다. 먼저 들어간 쪽만 루프를 돌린다
-            raise RunError("REQUEST_IN_PROGRESS") from e
+            raise AppError("REQUEST_IN_PROGRESS") from e
         raise
     return run
 

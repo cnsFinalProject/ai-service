@@ -1,5 +1,9 @@
 """contract · trade 내부 API가 생기기 전에 쓰는 가짜 데이터. 응답 모양은 API 명세와 같다."""
 
+from datetime import date
+
+# shortcut: 가짜 데이터가 2027년 2 · 3월이라 오늘도 고정한다, 내부 API를 붙이면(8단계) 한국 날짜로 바꾼다
+TODAY = date(2027, 2, 21)
 PAGE_SIZE = 2
 # 명세의 ChangeLimits
 LIMITS = {
@@ -50,7 +54,7 @@ class FakeBackend:
 
     def borrowed_contracts(self, user_id: int) -> list[dict]:
         """INT-CTR-03"""
-        return self.contracts[user_id]
+        return self.contracts.get(user_id, [])
 
     def remaining_installments(self, contract_id: int) -> list[dict]:
         """INT-TR-02"""
