@@ -23,7 +23,7 @@ class DraftItemProposal(BaseModel):
 class DraftProposal(BaseModel):
     """상환 일정 변경 요청안. 금액과 날짜는 적지 않고 plan_id로만 가리킨다."""
 
-    model_config = ConfigDict(extra="forbid")
+    # extra="forbid"를 켜면 LangChain이 도구에 넣는 runtime까지 막혀 save_draft가 늘 실패한다
 
     plan_id: str = Field(min_length=1, description="simulate_schedule이 돌려준 planId 그대로")
     items: list[DraftItemProposal] = Field(min_length=1, description="바꿀 약속마다 하나씩")
