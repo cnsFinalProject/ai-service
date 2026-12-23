@@ -1,4 +1,4 @@
-"""앱용 API (API-AI-01 ~ 04, 07). gateway가 /api/v1을 떼지 않고 넘긴다."""
+"""앱용 API (API-AI-01 ~ 05, 07). gateway가 /api/v1을 떼지 않고 넘긴다."""
 
 from datetime import date
 from functools import lru_cache
@@ -9,20 +9,22 @@ from fastapi import APIRouter, BackgroundTasks, Depends, Header
 from langchain_core.language_models import BaseChatModel
 from langchain_openai import ChatOpenAI
 from langgraph.checkpoint.base import BaseCheckpointSaver
+from langgraph.types import Command
 from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.agent.context import AgentContext
+from app.agent.loop import first_request
 from app.agent.runner import execute
 from app.clients.fake import TODAY, FakeBackend
 from app.core.config import get_settings
 from app.core.errors import AppError
 from app.db.models import Run
 from app.db.session import get_checkpointer, get_sessions
-from app.schemas.assistant import RunIn, SettingsIn
+from app.schemas.assistant import AnswerIn, RunIn, SettingsIn
 from app.services.cashflow import find_shortfall
 from app.services.latest import can_select, read_latest
-from app.services.runs import fail, find_same_request, start_run
+from app.services.runs import answer_question, fail, find_same_request, start_run
 from app.services.settings import get_setting, require_on, turn_off, turn_on
 
 router = APIRouter(prefix="/api/v1/assistant", tags=["assistant"])
@@ -111,24 +113,50 @@ def create_run(
         # shortcut: 이 서버의 스레드에서 돈다. 서버가 죽으면 이어서 돌지 않고 60초 뒤 TIMEOUT이 된다,
         # 실행이 몰려 스레드가 모자라면 작업 큐로 옮긴다
         context = AgentContext(user_id, today, backend)
-        background.add_task(
-            execute, sessions, model, checkpointer, context, run_id, shortfall, chosen
-        )
+        step = first_request(shortfall, chosen)
+        background.add_task(execute, sessions, model, checkpointer, context, run_id, chosen, step)
+    return response
+
+
+@router.post("/runs/{run_id}/answer")
+def answer_run(
+    run_id: UUID,
+    body: AnswerIn,
+    background: BackgroundTasks,
+    user_id: UserId,
+    sessions: Sessions,
+    backend: Backend,
+    today: Today,
+    model: Model,
+    checkpointer: Checkpointer,
+) -> dict:
+    with sessions.begin() as session:
+        run = _lock_mine(session, run_id, user_id)
+        answer = answer_question(run, body.question_id, body.value, body.remember)
+        chosen = {c.contract_id for c in run.contracts}
+        response, run_sn = {"status": run.status}, run.id
+    context, step = AgentContext(user_id, today, backend), Command(resume=answer)
+    background.add_task(execute, sessions, model, checkpointer, context, run_sn, chosen, step)
     return response
 
 
 @router.post("/runs/{run_id}/stop")
 def stop_run(run_id: UUID, user_id: UserId, sessions: Sessions) -> dict:
     with sessions.begin() as session:
-        run = session.scalar(
-            select(Run).where(Run.run_id == run_id, Run.user_id == user_id).with_for_update()
-        )
-        if run is None:
-            raise AppError("RUN_NOT_FOUND")
+        run = _lock_mine(session, run_id, user_id)
         if run.status not in ("RUNNING", "NEEDS_USER"):
             raise AppError("INVALID_STATE", status=run.status)
         fail(session, run, "STOPPED_BY_USER")
         return _started(run)
+
+
+def _lock_mine(session: Session, run_id: UUID, user_id: int) -> Run:
+    run = session.scalar(
+        select(Run).where(Run.run_id == run_id, Run.user_id == user_id).with_for_update()
+    )
+    if run is None:
+        raise AppError("RUN_NOT_FOUND")
+    return run
 
 
 def _started(run: Run) -> dict:

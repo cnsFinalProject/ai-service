@@ -8,6 +8,7 @@ from langchain.agents.middleware.tool_call_limit import ToolCallLimitExceededErr
 from langchain.messages import AIMessage, ToolMessage
 from langchain_core.language_models import BaseChatModel
 from langgraph.checkpoint.base import BaseCheckpointSaver
+from langgraph.types import Command
 from openai import OpenAIError
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -16,7 +17,7 @@ from app.agent.loop import stream_draft
 from app.agent.tools.save import DraftCheckFailed
 from app.db.models import Question, Run
 from app.services.drafts import build_draft
-from app.services.runs import RUN_SECONDS, STEPS, fail, lock_running, succeed
+from app.services.runs import RUN_SECONDS, STEPS, fail, lock_running, succeed, working_since
 
 log = logging.getLogger(__name__)
 
@@ -33,8 +34,8 @@ def execute(
     checkpointer: BaseCheckpointSaver,
     context: AgentContext,
     run_id: int,
-    shortfall: dict,
     chosen: set[int],
+    step: dict | Command,
 ) -> None:
     """끝까지 돌리거나, 사용자에게 물을 것이 생기면 질문을 남기고 멈춘다."""
     thread_id, waiting = None, False
@@ -42,7 +43,7 @@ def execute(
         with sessions() as session:
             thread_id = str(session.get_one(Run, run_id).run_id)
         state = {}
-        for state in stream_draft(model, checkpointer, thread_id, context, shortfall, chosen):
+        for state in stream_draft(model, checkpointer, thread_id, context, step):
             if not _record(sessions, run_id, state):
                 return
         if asked := state.get("__interrupt__"):
@@ -99,7 +100,7 @@ def _record(sessions: sessionmaker[Session], run_id: int, state: dict) -> bool:
             return False
         _write_progress(run, state)
         # shortcut: 단계 사이에서만 시간을 본다, 모델 호출 자체의 제한 시간은 실제 모델을 붙일 때 건다
-        if datetime.now(UTC) - run.started_at > timedelta(seconds=RUN_SECONDS):
+        if datetime.now(UTC) - working_since(run) > timedelta(seconds=RUN_SECONDS):
             fail(session, run, "TIMEOUT")
             return False
         return True

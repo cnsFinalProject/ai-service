@@ -14,6 +14,7 @@ from langchain.agents.middleware import (
 from langchain.messages import AIMessage, ToolMessage
 from langchain_core.language_models import BaseChatModel
 from langgraph.checkpoint.base import BaseCheckpointSaver
+from langgraph.types import Command
 
 from app.agent.context import AgentContext
 from app.agent.state import AssistantState
@@ -118,24 +119,28 @@ def build_agent(model: BaseChatModel, checkpointer: BaseCheckpointSaver | None =
     )
 
 
+def first_request(shortfall: dict, chosen: set[int]) -> dict:
+    request = (
+        f"{shortfall['month']}에 {shortfall['amount']}원이 모자라요. "
+        f"약속 {sorted(chosen)}의 일정을 바꾸는 요청안을 만들어 주세요."
+    )
+    return {"messages": [("user", request)]}
+
+
 def stream_draft(
     model: BaseChatModel,
     checkpointer: BaseCheckpointSaver,
     thread_id: str,
     context: AgentContext,
-    shortfall: dict,
-    chosen: set[int],
+    step: dict | Command,
 ) -> Iterator[dict]:
     """루프를 돌리며 단계마다 지금까지의 상태를 내보낸다. 저장된 요청안은 마지막 상태의 draft.
 
+    step은 first_request이거나, 멈춘 곳에서 이어 가는 Command(resume=답)이다.
     사용자에게 물었으면 마지막 상태의 __interrupt__에 질문이 있고, 루프는 checkpointer에 남는다.
     """
-    request = (
-        f"{shortfall['month']}에 {shortfall['amount']}원이 모자라요. "
-        f"약속 {sorted(chosen)}의 일정을 바꾸는 요청안을 만들어 주세요."
-    )
     yield from build_agent(model, checkpointer).stream(
-        {"messages": [("user", request)]},
+        step,
         {"configurable": {"thread_id": thread_id}},
         context=context,
         stream_mode="values",

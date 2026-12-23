@@ -1,5 +1,6 @@
 """실행 기록(tb_asst_excn_t)의 시작 · 진행 · 끝. 커밋은 부르는 쪽이 한다."""
 
+import re
 from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
@@ -13,6 +14,8 @@ from app.db.models import Draft, Run, RunContract
 from app.services.signals import add_signal
 
 RUN_SECONDS = 60
+# 직접 쓴 답에 섞인 계좌번호 · 전화번호 · 주민번호. LLM에 보내지도 저장하지도 않는다. 날짜는 8자리다
+LONG_NUMBER = re.compile(r"\d(?:-?\d){9,}")
 STEPS = [
     "약속 읽기",
     "남은 회차·변경 요청 횟수 보기",
@@ -68,6 +71,23 @@ def lock_running(session: Session, run_id: int) -> Run | None:
     )
 
 
+def working_since(run: Run) -> datetime:
+    """60초를 재기 시작하는 때. 사용자가 답을 고르는 동안은 세지 않는다."""
+    return run.questions[-1].answered_at if run.questions else run.started_at
+
+
+def answer_question(run: Run, question_id: UUID, value: str, remember: bool) -> str:
+    """기다리던 질문에 답을 남기고 다시 RUNNING으로 바꾼다. 루프에 넘길 답을 돌려준다."""
+    if run.status != "NEEDS_USER" or run.questions[-1].question_id != question_id:
+        raise AppError("INVALID_STATE", status=run.status)
+    question = run.questions[-1]
+    question.answer = LONG_NUMBER.sub("***", value)
+    question.remember = remember
+    question.answered_at = datetime.now(UTC)
+    run.status = "RUNNING"
+    return question.answer
+
+
 def succeed(session: Session, run: Run, draft: Draft) -> None:
     _end(session, run, "SUCCEEDED")
     run.draft = draft
@@ -92,11 +112,8 @@ def _end(session: Session, run: Run, status: str) -> None:
 def expire_runs(session: Session, user_id: int) -> None:
     """60초가 지난 실행을 TIMEOUT으로 끝낸다. 서버가 죽어 남은 줄이 다음 실행을 막지 않게 한다."""
     limit = datetime.now(UTC) - timedelta(seconds=RUN_SECONDS)
-    overdue = (
-        select(Run)
-        .where(Run.user_id == user_id, Run.status == "RUNNING", Run.started_at < limit)
-        .with_for_update()
-    )
-    for run in session.scalars(overdue):
-        fail(session, run, "TIMEOUT")
+    running = select(Run).where(Run.user_id == user_id, Run.status == "RUNNING").with_for_update()
+    for run in session.scalars(running):
+        if working_since(run) < limit:
+            fail(session, run, "TIMEOUT")
     session.flush()
