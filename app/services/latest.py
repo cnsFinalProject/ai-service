@@ -1,6 +1,7 @@
 """도우미 화면 하나를 그리는 데 필요한 값 모으기 (API-AI-03)."""
 
 from datetime import date
+from zoneinfo import ZoneInfo
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -24,7 +25,7 @@ def read_latest(session: Session, user_id: int, backend: FakeBackend, today: dat
         "run": None,
         "question": None,  # 되묻기(4단계)에서 채운다
         "draft": None,
-        "lastRejection": None,  # change-answered 이벤트를 받으면서 채운다
+        "lastRejection": None,
         "contracts": [],
     }
     if not view["assistantEnabled"]:
@@ -34,6 +35,7 @@ def read_latest(session: Session, user_id: int, backend: FakeBackend, today: dat
         view["run"] = _run(run)
     if draft := _newest(session, Draft, user_id):
         view["draft"] = _draft(draft)
+        view["lastRejection"] = _last_rejection(draft)
     view["contracts"] = _contracts(user_id, backend, today)
     return view
 
@@ -81,6 +83,18 @@ def _draft(draft: Draft) -> dict:
             "payable": draft.payable,
         },
         "changeRequestsLeft": draft.change_requests_left,
+    }
+
+
+def _last_rejection(draft: Draft) -> dict | None:
+    answered = [item for item in draft.items if item.answered_at]
+    if draft.status != "REJECTED" or not answered:
+        return None
+    item = max(answered, key=lambda i: i.answered_at)
+    return {
+        "contractId": item.contract_id,
+        "date": item.answered_at.astimezone(ZoneInfo("Asia/Seoul")).date(),
+        "reason": item.answer_reason,
     }
 
 

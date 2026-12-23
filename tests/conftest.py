@@ -16,7 +16,10 @@ def sessions():
     assert engine.url.database.endswith("_test"), "이름이 _test로 끝나는 DB만 쓴다"
     with engine.begin() as connection:
         connection.execute(
-            text("TRUNCATE tb_asst_stng_m, tb_asst_mmry_m, tb_asst_excn_t, tb_otbx_evt_t CASCADE")
+            text(
+                "TRUNCATE tb_asst_stng_m, tb_asst_mmry_m, tb_asst_excn_t, tb_otbx_evt_t,"
+                " tb_asst_lack_idnty_l, tb_prcs_evt_l CASCADE"
+            )
         )
     yield sessionmaker(engine)
     engine.dispose()

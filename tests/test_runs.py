@@ -76,6 +76,7 @@ def test_success_saves_draft_and_event_together(sessions):
             "contractId": None,
             "version": None,
             "targetUserIds": [7],
+            "dueDate": None,
         }
 
 

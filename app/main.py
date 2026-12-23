@@ -1,12 +1,29 @@
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI
 
+from app.api.assistant import get_backend, get_today
 from app.api.assistant import router as assistant_router
 from app.api.errors import add_error_handlers
 from app.core.config import get_settings
+from app.db.session import get_sessions
+from app.events.worker import EventWorker
 
 settings = get_settings()
 
-app = FastAPI(title=settings.app_name)
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    if not settings.kafka_bootstrap_servers:
+        yield
+        return
+    worker = EventWorker(settings.kafka_bootstrap_servers, get_sessions(), get_backend, get_today)
+    worker.start()
+    yield
+    worker.stop()
+
+
+app = FastAPI(title=settings.app_name, lifespan=lifespan)
 app.include_router(assistant_router)
 add_error_handlers(app)
 

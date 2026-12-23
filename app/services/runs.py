@@ -8,7 +8,8 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.errors import AppError
-from app.db.models import Draft, OutboxEvent, Run, RunContract
+from app.db.models import Draft, Run, RunContract
+from app.services.signals import add_signal
 
 RUN_SECONDS = 60
 STEPS = [
@@ -70,7 +71,7 @@ def succeed(session: Session, run: Run, draft: Draft) -> None:
     run.status = "SUCCEEDED"
     run.ended_at = datetime.now(UTC)
     run.draft = draft
-    _signal(session, run.user_id, "ASSISTANT_DRAFT_READY")
+    add_signal(session, run.user_id, "ASSISTANT_DRAFT_READY", run.run_id)
 
 
 def fail(session: Session, run: Run, error_code: str) -> None:
@@ -78,7 +79,7 @@ def fail(session: Session, run: Run, error_code: str) -> None:
     run.error_code = error_code
     run.ended_at = datetime.now(UTC)
     if error_code != "STOPPED_BY_USER":
-        _signal(session, run.user_id, "ASSISTANT_DRAFT_FAILED")
+        add_signal(session, run.user_id, "ASSISTANT_DRAFT_FAILED", run.run_id)
 
 
 def expire_runs(session: Session, user_id: int) -> None:
@@ -92,14 +93,3 @@ def expire_runs(session: Session, user_id: int) -> None:
     for run in session.scalars(overdue):
         fail(session, run, "TIMEOUT")
     session.flush()
-
-
-def _signal(session: Session, user_id: int, event_type: str) -> None:
-    # 요청안은 약속 여러 개에 걸쳐서 contractId · version이 없다
-    payload = {
-        "type": event_type,
-        "contractId": None,
-        "version": None,
-        "targetUserIds": [user_id],
-    }
-    session.add(OutboxEvent(aggregate_id=user_id, topic="signal", payload=payload))

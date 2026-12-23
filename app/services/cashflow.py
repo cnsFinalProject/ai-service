@@ -68,13 +68,31 @@ def first_shortfall(cashflow: dict, dues: Iterable[tuple[str, int]], today: date
     owed = Counter()
     for due, amount in dues:
         owed[max(due[:7], this_month)] += amount  # 연체된 회차는 이번 달에 낼 돈이다
-    # 다음 달부터 최근 3달 평균만큼 들어온다고 본다. 이번 달 입금은 이미 잔액에 있어 더하지 않는다
-    income = sum(cashflow["monthlyIn"].values()) // len(cashflow["monthlyIn"])
     paid = 0
     for month in sorted(owed):
         paid += owed[month]
-        months_ahead = (int(month[:4]) - today.year) * 12 + int(month[5:]) - today.month
-        left = cashflow["balance"] + income * months_ahead - paid
+        left = _balance_in(cashflow, month, today) - paid
         if left < 0:
             return {"month": month, "amount": -left}
     return None
+
+
+def check_due_date(backend: FakeBackend, user_id: int, due: str, today: date) -> tuple[int, int]:
+    """그날 갚을 돈 합계와, 그 전 회차를 모두 낸 뒤의 예상 잔액."""
+    dues = [
+        (row["due"], remaining(row))
+        for contract in backend.borrowed_contracts(user_id)
+        for row in backend.remaining_installments(contract["contractId"])
+    ]
+    needed = sum(amount for day, amount in dues if day == due)
+    earlier = sum(amount for day, amount in dues if day < due)
+    cashflow = read_cashflow(backend, user_id, today)
+    return needed, _balance_in(cashflow, due[:7], today) - earlier
+
+
+def _balance_in(cashflow: dict, month: str, today: date) -> int:
+    """아무것도 갚지 않았을 때 그 달의 예상 잔액."""
+    # 다음 달부터 최근 3달 평균만큼 들어온다고 본다. 이번 달 입금은 이미 잔액에 있어 더하지 않는다
+    income = sum(cashflow["monthlyIn"].values()) // len(cashflow["monthlyIn"])
+    months_ahead = (int(month[:4]) - today.year) * 12 + int(month[5:]) - today.month
+    return cashflow["balance"] + income * months_ahead

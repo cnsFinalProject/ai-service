@@ -12,6 +12,7 @@ class Settings(BaseSettings):
     database_url: str = "postgresql+psycopg://ai:ai@localhost:5433/ai"
     openai_api_key: str = ""
     openai_model: str = ""
+    kafka_bootstrap_servers: str = ""  # 비어 있으면 Kafka 없이 뜬다
     contract_base_url: str = "http://localhost:8081"
     trade_base_url: str = "http://localhost:8082"
 

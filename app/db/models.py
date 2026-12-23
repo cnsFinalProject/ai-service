@@ -1,7 +1,7 @@
 """infra 레포의 10_ai_db_postgres.sql에 맞춘 모델. 표는 그 DDL이 만들고 여기서는 만들지 않는다."""
 
 import uuid
-from datetime import datetime
+from datetime import date, datetime
 from typing import ClassVar
 
 from sqlalchemy import BigInteger, DateTime, FetchedValue, ForeignKey, SmallInteger
@@ -95,6 +95,7 @@ class Draft(Base):
     last_day_same: Mapped[bool] = mapped_column("last_ymd_same_yn")
     payable: Mapped[bool] = mapped_column("pay_psblty_yn")
     change_requests_left: Mapped[int] = mapped_column("chg_dmnd_rmnd_cnt", SmallInteger)
+    sent_at: Mapped[datetime | None] = mapped_column("sndng_dt")
     ended_at: Mapped[datetime | None] = mapped_column("end_dt")
     version: Mapped[int] = mapped_column("ver")
 
@@ -117,6 +118,10 @@ class DraftItem(Base):
     after: Mapped[list] = mapped_column("aftr_inst_cn")
     reason: Mapped[str | None] = mapped_column("chg_rsn_cn")
     message: Mapped[str | None] = mapped_column("msg_cn")
+    change_id: Mapped[int | None] = mapped_column("chg_sn")
+    answer: Mapped[str | None] = mapped_column("rspns_cd")
+    answer_reason: Mapped[str | None] = mapped_column("rspns_rsn_cn")
+    answered_at: Mapped[datetime | None] = mapped_column("rspns_dt")
 
 
 class OutboxEvent(Base):
@@ -131,3 +136,27 @@ class OutboxEvent(Base):
     payload: Mapped[dict] = mapped_column("telgm_cn")
     status: Mapped[str] = db_default("stts_cd")
     published_at: Mapped[datetime | None] = mapped_column("pstg_dt")
+
+
+class ProcessedEvent(Base):
+    """처리한 이벤트. 같은 이벤트가 다시 와도 한 번만 처리한다."""
+
+    __tablename__ = "tb_prcs_evt_l"
+
+    event_id: Mapped[uuid.UUID] = mapped_column("evt_id", primary_key=True)
+    processed_at: Mapped[datetime] = mapped_column("prcs_dt")
+
+
+class ShortfallCheck(Base):
+    """7일 전 점검 결과. (사람, 갚는 날)마다 한 줄."""
+
+    __tablename__ = "tb_asst_lack_idnty_l"
+
+    id: Mapped[int] = mapped_column("sn", primary_key=True)
+    user_id: Mapped[int] = mapped_column("mbr_sn")
+    due_date: Mapped[date] = mapped_column("dudt_ymd")
+    result: Mapped[str] = mapped_column("rslt_cd")
+    needed: Mapped[int | None] = mapped_column("need_amt")
+    expected_balance: Mapped[int | None] = mapped_column("expc_blnc")
+    lacking: Mapped[int | None] = mapped_column("lack_amt")
+    notified_at: Mapped[datetime | None] = mapped_column("noti_dt")
