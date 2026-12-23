@@ -1,6 +1,7 @@
 """상환 일정 도우미 루프. model ↔ tools 반복은 create_agent가 돌린다."""
 
 import json
+from collections.abc import Iterator
 
 from langchain.agents import create_agent
 from langchain.agents.middleware import (
@@ -19,7 +20,6 @@ from app.agent.tools.read import get_cashflow_summary, get_installments, list_my
 from app.agent.tools.save import save_draft
 from app.agent.tools.simulate import simulate_schedule
 from app.clients import BackendError
-from app.services.cashflow import find_shortfall
 
 SYSTEM_PROMPT = """너는 빌린 돈의 상환 일정 변경 요청안을 만드는 도우미다.
 - 약속 목록, 남은 회차, 최근 들어온 돈을 도구로 확인한 뒤 요청안을 만든다.
@@ -99,11 +99,14 @@ def build_agent(model: BaseChatModel):
     )
 
 
-def create_draft(model: BaseChatModel, context: AgentContext) -> dict | None:
-    """코드 게이트 → 루프. 모자람이 없으면 LLM을 부르지 않고 None을 돌려준다."""
-    shortfall = find_shortfall(context.backend, context.user_id, context.today)
-    if shortfall is None:
-        return None
-    request = f"{shortfall['month']}에 {shortfall['amount']}원이 모자라요. 요청안을 만들어 주세요."
-    result = build_agent(model).invoke({"messages": [("user", request)]}, context=context)
-    return result["draft"]
+def stream_draft(
+    model: BaseChatModel, context: AgentContext, shortfall: dict, chosen: set[int]
+) -> Iterator[dict]:
+    """루프를 돌리며 단계마다 지금까지의 상태를 내보낸다. 저장된 요청안은 마지막 상태의 draft."""
+    request = (
+        f"{shortfall['month']}에 {shortfall['amount']}원이 모자라요. "
+        f"약속 {sorted(chosen)}의 일정을 바꾸는 요청안을 만들어 주세요."
+    )
+    yield from build_agent(model).stream(
+        {"messages": [("user", request)]}, context=context, stream_mode="values"
+    )

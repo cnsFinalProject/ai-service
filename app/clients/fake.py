@@ -1,6 +1,15 @@
 """contract · trade 내부 API가 생기기 전에 쓰는 가짜 데이터. 응답 모양은 API 명세와 같다."""
 
 PAGE_SIZE = 2
+# 명세의 ChangeLimits
+LIMITS = {
+    "changesUsed": 0,
+    "changesMax": 3,
+    "requestsInCurrent": 0,
+    "requestsMax": 3,
+    "splitsUsed": 0,
+    "splitsMax": 3,
+}
 
 
 class FakeBackend:
@@ -13,7 +22,7 @@ class FakeBackend:
                     "lenderId": 21,
                     "lenderName": "김*수",
                     "pendingChange": None,
-                    "limits": {},
+                    "limits": dict(LIMITS),
                     "rejections": [],
                 }
             ],

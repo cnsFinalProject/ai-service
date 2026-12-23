@@ -9,12 +9,12 @@ from langchain.messages import AIMessage, ToolMessage
 from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
 
 from app.agent.context import AgentContext
-from app.agent.loop import build_agent, create_draft
+from app.agent.loop import build_agent
 from app.agent.tools.read import get_cashflow_summary, get_installments, list_my_contracts
 from app.agent.tools.save import DraftCheckFailed, save_draft
 from app.agent.tools.simulate import simulate_schedule
 from app.clients import BackendError
-from app.clients.fake import FakeBackend
+from app.clients.fake import LIMITS, FakeBackend
 
 CALL_NO = count()
 TEXT = {"contract_id": 1, "reason": "2월에 들어올 돈이 모자라요", "message": "부탁드려요"}
@@ -72,7 +72,7 @@ def test_loop_reads_then_saves():
         *finish(),
     )
 
-    assert results[0] == [{"contractId": 1, "pendingChange": None, "limits": {}}]
+    assert results[0] == [{"contractId": 1, "pendingChange": None, "limits": LIMITS}]
     assert results[1]["remainingAmount"] == 200000
     # 이번 달 · 나간 돈 · 앱 안에서 받은 돈은 빠지고, 다음 쪽 거래까지 더해진다
     assert results[2] == {
@@ -212,11 +212,3 @@ def test_check_failure_is_fed_back_twice_then_fails():
     too_long = save(late, {**TEXT, "message": "가" * 101})
     with pytest.raises(DraftCheckFailed):
         run(late, too_long, *tries)
-
-
-def test_gate_skips_model_when_nothing_is_short():
-    context = AgentContext(8, date(2027, 2, 21), FakeBackend())
-    assert create_draft(FakeModel(messages=iter([])), context) is None
-
-    context = AgentContext(7, date(2027, 2, 21), FakeBackend())
-    assert create_draft(FakeModel(messages=iter(finish())), context)["items"]
