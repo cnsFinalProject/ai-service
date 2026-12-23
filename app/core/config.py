@@ -15,6 +15,7 @@ class Settings(BaseSettings):
     openai_model: str = ""
     openai_fallback_model: str = ""  # 비어 있으면 예비 모델 없이 돈다
     kafka_bootstrap_servers: str = ""  # 비어 있으면 Kafka 없이 뜬다
+    langsmith_api_key: str = ""  # 비어 있으면 추적하지 않는다
     contract_base_url: str = "http://localhost:8081"
     trade_base_url: str = "http://localhost:8082"
 
