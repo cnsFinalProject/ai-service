@@ -14,7 +14,6 @@ from app.agent.runner import execute
 from app.clients.fake import FakeBackend
 from app.core.errors import AppError
 from app.db.models import OutboxEvent, Run
-from app.services.cashflow import find_shortfall
 from app.services.drafts import build_draft
 from app.services.runs import fail, find_same_request, lock_running, start_run
 from tests.test_agent_loop import POSTPONE_LATE, TEXT, FakeModel, calls, finish, save
@@ -31,9 +30,8 @@ def start(sessions, key=None, no_shortfall=False, contract_ids=frozenset({1})) -
 
 def run_loop(sessions, run_id, replies, chosen=frozenset({1})):
     context = AgentContext(7, TODAY, FakeBackend())
-    shortfall = find_shortfall(context.backend, 7, TODAY)
     model = FakeModel(messages=iter(replies))
-    step = first_request(shortfall, set(chosen))
+    step = first_request({"month": "2027-02", "amount": 30000}, set(chosen))
     execute(sessions, model, InMemorySaver(), context, run_id, set(chosen), step)
 
 

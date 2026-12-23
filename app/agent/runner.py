@@ -16,6 +16,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from app.agent.context import AgentContext
 from app.agent.loop import stream_draft
 from app.agent.tools.save import DraftCheckFailed
+from app.clients import BackendError
 from app.db.models import Question, Run
 from app.services.drafts import build_draft
 from app.services.runs import RUN_SECONDS, STEPS, fail, lock_running, succeed, working_since
@@ -58,6 +59,7 @@ def execute(
         draft = build_draft(context.user_id, state["draft"], contracts, chosen)
         with sessions.begin() as session:
             if run := lock_running(session, run_id):
+                run.warnings = state["draft"]["warnings"]
                 succeed(session, run, draft)
     except DraftCheckFailed:
         _fail(sessions, run_id, "CHECK_FAILED")
@@ -67,6 +69,9 @@ def execute(
         # 오류 글에 프롬프트가 섞일 수 있어 종류만 남긴다
         log.error("실행 %s: 모델 호출 실패 %s", run_id, type(e).__name__)
         _fail(sessions, run_id, "MODEL_ERROR")
+    except BackendError as e:
+        log.error("실행 %s: 내부 API 실패 %s", run_id, e.code)
+        _fail(sessions, run_id, "UPSTREAM_UNAVAILABLE")
     except Exception as e:  # noqa: BLE001 - 어떤 실패든 RUNNING으로 남기지 않는다
         log.error("실행 %s: 처리 실패 %s", run_id, type(e).__name__)
         _fail(sessions, run_id, "INTERNAL_ERROR")

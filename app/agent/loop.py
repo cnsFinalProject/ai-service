@@ -36,6 +36,8 @@ SYSTEM_PROMPT = """너는 빌린 돈의 상환 일정 변경 요청안을 만드
 - 셋이 모두 true인 planId를 save_draft로 저장하면 끝난다.
 - 남은 돈 합계와 마지막 갚는 날은 그대로 두고, 날짜를 미루거나 회차를 나누기만 한다.
 - 다음 돈이 언제 들어오는지 조회한 값으로 알 수 없으면 ask_user(NEXT_INCOME_DATE)로 묻는다.
+  get_cashflow_summary가 실패했을 때도 묻는다.
+- get_installments가 실패한 약속은 바꾸지 않고, 읽은 약속만으로 만든다.
 - 모자라는 달에 갚을 다른 약속도 같이 미뤄야만 풀리면 ask_user(SHARE_DELAY)로 묻는다.
 - 「잘 모르겠어요」면 돈은 늦게 들어온다고 보고, 다른 약속은 바꾸지 않는다.
 - ask_user가 remembered를 주면 사용자가 그날 기억해 달라고 한 답이다. 다시 묻지 않는다.
@@ -55,6 +57,8 @@ def return_tool_errors(request, handler):
     try:
         return handler(request)
     except BackendError as e:
+        if e.retryable and request.tool_call["name"] in ("simulate_schedule", "save_draft"):
+            raise  # 계산하지 못한 일정은 요청안이 될 수 없어 실행을 끝낸다
         return _error_message(request.tool_call, e.code, e.retryable)
 
 
@@ -147,11 +151,13 @@ def build_agent(
     )
 
 
-def first_request(shortfall: dict, chosen: set[int]) -> dict:
-    request = (
-        f"{shortfall['month']}에 {shortfall['amount']}원이 모자라요. "
-        f"약속 {sorted(chosen)}의 일정을 바꾸는 요청안을 만들어 주세요."
+def first_request(shortfall: dict | None, chosen: set[int]) -> dict:
+    lacking = (
+        f"{shortfall['month']}에 {shortfall['amount']}원이 모자라요."
+        if shortfall
+        else "들어온 돈을 읽지 못해 얼마가 모자라는지 아직 몰라요."
     )
+    request = f"{lacking} 약속 {sorted(chosen)}의 일정을 바꾸는 요청안을 만들어 주세요."
     return {"messages": [("user", request)]}
 
 

@@ -44,6 +44,7 @@ def save_draft(
 
     draft = {
         "checks": plan["checks"],
+        "warnings": plan["warnings"],
         "items": [
             {
                 **schedule,

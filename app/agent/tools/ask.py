@@ -10,7 +10,14 @@ from app.agent.context import AgentContext
 from app.agent.state import AssistantState
 from app.agent.tools.read import borrowed_contract
 from app.agent.tools.simulate import refuse
-from app.services.cashflow import find_shortfall, next_income_date, read_transactions, remaining
+from app.clients import try_read
+from app.services.cashflow import (
+    first_shortfall,
+    next_income_date,
+    read_cashflow,
+    read_dues,
+    read_transactions,
+)
 
 MAX_QUESTIONS = 3
 UNKNOWN = "잘 모르겠어요"
@@ -30,7 +37,9 @@ def ask_user(
     ctx = runtime.context
     # 질문 글은 서버가 정한다. LLM이 쓴 글이 사용자 화면에 질문으로 뜨지 않게 한다
     if topic == "NEXT_INCOME_DATE":
-        guess = next_income_date(read_transactions(ctx.backend, ctx.user_id, ctx.today), ctx.today)
+        # 거래내역을 못 읽어서 묻는 것일 수도 있다. 그때는 날짜 보기 없이 묻는다
+        seen = try_read([], read_transactions, ctx.backend, ctx.user_id, ctx.today)
+        guess = next_income_date(seen, ctx.today)
         question = {
             "topic": topic,
             "lenderId": None,
@@ -71,12 +80,9 @@ def _asked(messages: list) -> int:
 
 def _due_in_short_month(ctx: AgentContext) -> set[int]:
     """모자라는 달까지 갚을 돈이 남은 약속들. 연체된 회차도 그달에 낼 돈이다."""
-    shortfall = find_shortfall(ctx.backend, ctx.user_id, ctx.today)
+    dues, _ = read_dues(ctx.backend, ctx.user_id)
+    cashflow = read_cashflow(ctx.backend, ctx.user_id, ctx.today)
+    shortfall = first_shortfall(cashflow, dues, ctx.today)
     if shortfall is None:
         return set()
-    return {
-        contract["contractId"]
-        for contract in ctx.backend.borrowed_contracts(ctx.user_id)
-        for row in ctx.backend.remaining_installments(contract["contractId"])
-        if remaining(row) > 0 and row["due"][:7] <= shortfall["month"]
-    }
+    return {contract_id for due, contract_id, _ in dues if due[:7] <= shortfall["month"]}

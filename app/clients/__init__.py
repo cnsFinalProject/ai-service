@@ -12,6 +12,16 @@ class BackendError(Exception):
         self.retryable = retryable
 
 
+def try_read(default, read, *args):
+    """다시 불러도 안 되는 조회는 default로 두고 이어 간다. 다시 해도 소용없는 실패는 그대로 낸다."""
+    try:
+        return read(*args)
+    except BackendError as e:
+        if not e.retryable:
+            raise
+        return default
+
+
 class RetryingReads:
     """client를 감싸, 다시 해 볼 만한 실패면 두 번까지 다시 부른다. 조회만 있는 client에만 쓴다."""
 

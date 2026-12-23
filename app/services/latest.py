@@ -6,14 +6,15 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.clients import try_read
 from app.clients.fake import FakeBackend
 from app.db.models import Draft, Question, Run
 from app.services.cashflow import (
     first_shortfall,
     incomes,
     read_cashflow,
+    read_dues,
     read_transactions,
-    remaining,
 )
 from app.services.runs import expire_runs
 from app.services.settings import get_setting
@@ -45,6 +46,12 @@ def read_latest(session: Session, user_id: int, backend: FakeBackend, today: dat
         view["draft"] = _draft(draft)
         view["lastRejection"] = _last_rejection(draft)
     view["contracts"] = _contracts(user_id, backend, today)
+    if run:
+        # 이름은 저장하지 않으니 화면을 그릴 때 붙인다
+        names = {c["contractId"]: c["lenderName"] for c in view["contracts"]}
+        view["run"]["warnings"] = [
+            {**w, "lenderName": names.get(w["contractId"])} for w in run.warnings
+        ]
     return view
 
 
@@ -63,7 +70,6 @@ def _run(run: Run) -> dict:
         "noShortfall": run.no_shortfall,
         "errorCode": run.error_code,
         "startedAt": run.started_at,
-        "warnings": run.warnings,
     }
 
 
@@ -72,8 +78,8 @@ def _question(question: Question, user_id: int, backend: FakeBackend, today: dat
         "questionId": question.question_id,
         "text": question.text,
         "chips": question.chips,
-        # 거래내역은 저장하지 않는다. 화면을 그릴 때마다 다시 읽는다
-        "recentIncome": incomes(read_transactions(backend, user_id, today)),
+        # 거래내역은 저장하지 않는다. 화면을 그릴 때마다 다시 읽고, 못 읽으면 비워 둔다
+        "recentIncome": incomes(try_read([], read_transactions, backend, user_id, today)),
     }
 
 
@@ -120,14 +126,10 @@ def _contracts(user_id: int, backend: FakeBackend, today: date) -> list[dict]:
     contracts = backend.borrowed_contracts(user_id)
     if not contracts:
         return []
-    dues = [
-        (row["due"], contract["contractId"], remaining(row))
-        for contract in contracts
-        for row in backend.remaining_installments(contract["contractId"])
-        if remaining(row) > 0
-    ]
-    amounts = [(due, amount) for due, _, amount in dues]
-    shortfall = first_shortfall(read_cashflow(backend, user_id, today), amounts, today)
+    # 못 읽은 값이 있어도 화면은 읽은 것만으로 그린다
+    dues, _ = read_dues(backend, user_id)
+    cashflow = try_read(None, read_cashflow, backend, user_id, today)
+    shortfall = first_shortfall(cashflow, dues, today) if cashflow else None
     lacking = split_shortfall(shortfall, dues, today) if shortfall else {}
     view = []
     for contract in contracts:

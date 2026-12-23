@@ -5,6 +5,7 @@ from collections import Counter
 from collections.abc import Iterable
 from datetime import date
 
+from app.clients import try_read
 from app.clients.fake import FakeBackend
 
 
@@ -74,29 +75,35 @@ def remaining(installment: dict) -> int:
     return installment["amount"] - installment["paidAmount"] - installment["pendingAmount"]
 
 
-def find_shortfall(
-    backend: FakeBackend, user_id: int, today: date, changed: dict[int, list[dict]] | None = None
-) -> dict | None:
-    """빌린 약속을 모두 합쳐 처음 모자라는 달과 금액. None이면 모자람이 없어 LLM을 부르지 않는다.
+def read_dues(
+    backend: FakeBackend, user_id: int, changed: dict[int, list[dict]] | None = None
+) -> tuple[list[tuple[str, int, int]], list[int]]:
+    """빌린 약속 모두의 낼 돈 (갚는 날, 약속, 금액)과, 회차를 못 읽어 빠진 약속들.
 
-    changed를 주면 그 약속만 바꾼 일정({no, due, amount} 줄)으로 계산한다.
+    changed를 주면 그 약속만 바꾼 일정({no, due, amount} 줄)으로 넣는다.
     """
-    dues = []
-    for contract_id in (c["contractId"] for c in backend.borrowed_contracts(user_id)):
-        if changed and contract_id in changed:
-            dues += [(row["due"], row["amount"]) for row in changed[contract_id]]
+    dues, unread = [], []
+    for cid in (c["contractId"] for c in backend.borrowed_contracts(user_id)):
+        if changed and cid in changed:
+            dues += [(row["due"], cid, row["amount"]) for row in changed[cid]]
+            continue
+        items = try_read(None, backend.remaining_installments, cid)
+        if items is None:
+            unread.append(cid)
         else:
-            items = backend.remaining_installments(contract_id)
-            dues += [(i["due"], remaining(i)) for i in items]
-    return first_shortfall(read_cashflow(backend, user_id, today), dues, today)
+            dues += [(i["due"], cid, remaining(i)) for i in items if remaining(i) > 0]
+    return dues, unread
 
 
-def first_shortfall(cashflow: dict, dues: Iterable[tuple[str, int]], today: date) -> dict | None:
+def first_shortfall(
+    cashflow: dict, dues: Iterable[tuple[str, int, int]], today: date
+) -> dict | None:
+    """처음 모자라는 달과 금액. None이면 모자람이 없어 LLM을 부르지 않는다."""
     # shortcut: 달 단위로만 본다. 같은 달 안에서 갚는 날이 입금일보다 빠른 경우는 못 잡는다,
     # 날짜별 예상 입금이 정해지면 일 단위로 바꾼다
     this_month = f"{today:%Y-%m}"
     owed = Counter()
-    for due, amount in dues:
+    for due, _, amount in dues:
         owed[max(due[:7], this_month)] += amount  # 연체된 회차는 이번 달에 낼 돈이다
     paid = 0
     for month in sorted(owed):

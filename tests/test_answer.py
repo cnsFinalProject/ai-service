@@ -6,6 +6,7 @@ from uuid import uuid4
 from langchain.messages import ToolMessage
 from sqlalchemy import select
 
+from app.clients import BackendError
 from app.db.models import Question, Run
 from tests.test_agent_loop import FakeModel, finish
 from tests.test_ask import ASK_INCOME, ASK_SHARE, checkpoints, replies, with_second_contract
@@ -130,3 +131,60 @@ def test_refused_answers_change_nothing(on, sessions):  # noqa: F811
     response = answer(on, run_id, question_id)
     assert error(response) == (409, "INVALID_STATE")
     assert response.json()["details"] == {"status": "FAILED"}
+
+
+def broken(backend, monkeypatch, name, *only):  # noqa: F811
+    """name 조회가 계속 실패한다. only를 주면 그 인자일 때만."""
+    original = getattr(backend, name)
+
+    def read(*args):
+        if only and args != only:
+            return original(*args)
+        raise BackendError("UPSTREAM_UNAVAILABLE", retryable=True)
+
+    monkeypatch.setattr(backend, name, read)
+
+
+def test_unread_contract_leaves_a_partial_draft(on, backend, monkeypatch):  # noqa: F811
+    with_second_contract(backend)
+    broken(backend, monkeypatch, "remaining_installments", 2)
+    replies(READ, *finish())
+    assert press(on, 1, 2).status_code == 202
+
+    view = latest(on)
+    assert view["run"]["status"] == "SUCCEEDED"
+    assert view["run"]["warnings"] == [{"contractId": 2, "lenderName": "박*영"}]
+    assert view["draft"]["status"] == "READY"
+    assert [item["contractId"] for item in view["draft"]["items"]] == [1]
+
+
+def test_unread_contract_cannot_prove_there_is_enough_money(on, backend, monkeypatch):  # noqa: F811
+    with_second_contract(backend)
+    backend.balance[7] = 1000000
+    broken(backend, monkeypatch, "remaining_installments", 2)
+    assert error(press(on, 1)) == (503, "UPSTREAM_UNAVAILABLE")
+    assert latest(on)["run"] is None
+
+
+def test_unread_income_is_asked_and_the_run_goes_on(on, backend, monkeypatch):  # noqa: F811
+    with monkeypatch.context() as down:
+        broken(backend, down, "repayment_outlook")
+        broken(backend, down, "transactions_page")
+        run_id, question_id = ask(on)
+        question = latest(on)["question"]
+        assert (question["chips"], question["recentIncome"]) == (["잘 모르겠어요"], [])
+
+    replies(*finish())
+    assert answer(on, run_id, question_id).status_code == 200
+    view = latest(on)
+    assert (view["run"]["status"], view["run"]["warnings"]) == ("SUCCEEDED", [])
+
+
+def test_failed_simulation_ends_the_run_without_a_draft(on, backend, monkeypatch):  # noqa: F811
+    broken(backend, monkeypatch, "repayment_outlook")
+    replies(READ, *finish())
+    press(on)
+
+    view = latest(on)
+    assert (view["run"]["status"], view["run"]["errorCode"]) == ("FAILED", "UPSTREAM_UNAVAILABLE")
+    assert view["draft"] is None

@@ -13,7 +13,7 @@ from app.agent.context import AgentContext
 from app.agent.state import AssistantState
 from app.agent.tools.read import borrowed_contract
 from app.clients import BackendError
-from app.services.cashflow import find_shortfall
+from app.services.cashflow import first_shortfall, read_cashflow, read_dues
 from app.services.schedule import run_checks, schedule_errors
 
 
@@ -42,7 +42,9 @@ def make_plan(ctx: AgentContext, after: dict[int, list[dict]]) -> tuple[dict, li
         reasons += [f"약속 {cid}: {e}" for e in schedule_errors(before[cid], rows, ctx.today)]
     if reasons:
         return {}, reasons
-    shortfall = find_shortfall(ctx.backend, ctx.user_id, ctx.today, after)
+    dues, unread = read_dues(ctx.backend, ctx.user_id, after)
+    cashflow = read_cashflow(ctx.backend, ctx.user_id, ctx.today)
+    shortfall = first_shortfall(cashflow, dues, ctx.today)
     return {
         # 저장할 때 숫자 키가 문자열로 바뀌지 않도록 목록으로 둔다
         "schedules": [
@@ -50,6 +52,7 @@ def make_plan(ctx: AgentContext, after: dict[int, list[dict]]) -> tuple[dict, li
         ],
         "checks": run_checks(before, after, shortfall),
         "shortfall": shortfall,
+        "warnings": [{"contractId": cid} for cid in unread],
     }, []
 
 
