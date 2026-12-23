@@ -3,6 +3,7 @@
 from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
+from langgraph.checkpoint.postgres import PostgresSaver
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -68,18 +69,24 @@ def lock_running(session: Session, run_id: int) -> Run | None:
 
 
 def succeed(session: Session, run: Run, draft: Draft) -> None:
-    run.status = "SUCCEEDED"
-    run.ended_at = datetime.now(UTC)
+    _end(session, run, "SUCCEEDED")
     run.draft = draft
     add_signal(session, run.user_id, "ASSISTANT_DRAFT_READY", run.run_id)
 
 
 def fail(session: Session, run: Run, error_code: str) -> None:
-    run.status = "FAILED"
+    _end(session, run, "FAILED")
     run.error_code = error_code
-    run.ended_at = datetime.now(UTC)
     if error_code != "STOPPED_BY_USER":
         add_signal(session, run.user_id, "ASSISTANT_DRAFT_FAILED", run.run_id)
+
+
+def _end(session: Session, run: Run, status: str) -> None:
+    """루프 상태에는 거래내역이 섞여 있어, 실행이 끝나면 같은 트랜잭션에서 지운다."""
+    run.status = status
+    run.ended_at = datetime.now(UTC)
+    connection = session.connection().connection.driver_connection
+    PostgresSaver(connection).delete_thread(str(run.run_id))
 
 
 def expire_runs(session: Session, user_id: int) -> None:

@@ -1,5 +1,6 @@
 """거래내역을 월별 입금 합계로 줄이고, 갚을 돈이 처음 모자라는 달을 찾는다. LLM을 부르지 않는다."""
 
+from calendar import monthrange
 from collections import Counter
 from collections.abc import Iterable
 from datetime import date
@@ -13,29 +14,58 @@ def last_full_months(today: date, count: int = 3) -> list[str]:
     return [f"{m // 12}-{m % 12 + 1:02d}" for m in range(this_month - count, this_month)]
 
 
+def read_transactions(backend: FakeBackend, user_id: int, today: date) -> list[dict]:
+    """최근 온전한 3달의 첫날부터 오늘까지의 거래. LLM에 보내거나 저장하지 않는다."""
+    transactions, cursor = [], None
+    while True:
+        page = backend.transactions_page(
+            user_id, f"{last_full_months(today)[0]}-01", today.isoformat(), cursor
+        )
+        transactions += page["items"]
+        cursor = page["nextCursor"]
+        if cursor is None:
+            return transactions
+
+
+def incomes(transactions: Iterable[dict]) -> list[dict]:
+    """들어온 돈의 날짜와 금액만."""
+    return [
+        {"date": t["date"], "amount": t["amount"]}
+        for t in transactions
+        # 앱 안에서 빌리거나 돌려받은 돈은 다음 달에도 들어올 돈이 아니라서 뺀다
+        if t["direction"] == "IN" and not t["isBarobaro"]
+    ]
+
+
 def monthly_income(transactions: Iterable[dict], months: list[str]) -> dict[str, int]:
     totals = dict.fromkeys(months, 0)
-    for t in transactions:
-        month = t["date"][:7]
-        # 앱 안에서 빌리거나 돌려받은 돈은 다음 달에도 들어올 돈이 아니라서 뺀다
-        if t["direction"] == "IN" and not t["isBarobaro"] and month in totals:
-            totals[month] += t["amount"]
+    for income in incomes(transactions):
+        if (month := income["date"][:7]) in totals:
+            totals[month] += income["amount"]
     return totals
+
+
+def next_income_date(transactions: Iterable[dict], today: date) -> date | None:
+    """가장 컸던 입금과 같은 날짜로 오늘 뒤에 처음 오는 날. 질문의 보기로만 쓴다."""
+    biggest = max(incomes(transactions), key=lambda i: (i["amount"], i["date"]), default=None)
+    if biggest is None:
+        return None
+    day = date.fromisoformat(biggest["date"]).day
+    year, month = today.year, today.month
+    while True:
+        # 31일 입금은 30일까지인 달이면 30일로 본다
+        candidate = date(year, month, min(day, monthrange(year, month)[1]))
+        if candidate > today:
+            return candidate
+        year, month = (year + 1, 1) if month == 12 else (year, month + 1)
 
 
 def read_cashflow(backend: FakeBackend, user_id: int, today: date) -> dict:
     """지금 잔액과 최근 3달의 월별 입금 합계. 거래 한 줄씩은 여기서 버린다."""
-    months = last_full_months(today)
-    transactions, cursor = [], None
-    while True:
-        page = backend.transactions_page(user_id, f"{months[0]}-01", today.isoformat(), cursor)
-        transactions += page["items"]
-        cursor = page["nextCursor"]
-        if cursor is None:
-            break
+    transactions = read_transactions(backend, user_id, today)
     return {
         "balance": backend.repayment_outlook(user_id)["balance"],
-        "monthlyIn": monthly_income(transactions, months),
+        "monthlyIn": monthly_income(transactions, last_full_months(today)),
     }
 
 

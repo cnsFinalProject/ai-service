@@ -7,13 +7,14 @@ from langchain.agents.middleware.model_call_limit import ModelCallLimitExceededE
 from langchain.agents.middleware.tool_call_limit import ToolCallLimitExceededError
 from langchain.messages import AIMessage, ToolMessage
 from langchain_core.language_models import BaseChatModel
+from langgraph.checkpoint.base import BaseCheckpointSaver
 from openai import OpenAIError
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.agent.context import AgentContext
 from app.agent.loop import stream_draft
 from app.agent.tools.save import DraftCheckFailed
-from app.db.models import Run
+from app.db.models import Question, Run
 from app.services.drafts import build_draft
 from app.services.runs import RUN_SECONDS, STEPS, fail, lock_running, succeed
 
@@ -29,16 +30,24 @@ STEP_OF_TOOL = {
 def execute(
     sessions: sessionmaker[Session],
     model: BaseChatModel,
+    checkpointer: BaseCheckpointSaver,
     context: AgentContext,
     run_id: int,
     shortfall: dict,
     chosen: set[int],
 ) -> None:
+    """끝까지 돌리거나, 사용자에게 물을 것이 생기면 질문을 남기고 멈춘다."""
+    thread_id, waiting = None, False
     try:
+        with sessions() as session:
+            thread_id = str(session.get_one(Run, run_id).run_id)
         state = {}
-        for state in stream_draft(model, context, shortfall, chosen):
+        for state in stream_draft(model, checkpointer, thread_id, context, shortfall, chosen):
             if not _record(sessions, run_id, state):
                 return
+        if asked := state.get("__interrupt__"):
+            waiting = _wait_for_answer(sessions, run_id, asked[0].value)
+            return
         if not state.get("draft"):
             return _fail(sessions, run_id, "MODEL_ERROR")
         contracts = context.backend.borrowed_contracts(context.user_id)
@@ -57,6 +66,29 @@ def execute(
     except Exception as e:  # noqa: BLE001 - 어떤 실패든 RUNNING으로 남기지 않는다
         log.error("실행 %s: 처리 실패 %s", run_id, type(e).__name__)
         _fail(sessions, run_id, "INTERNAL_ERROR")
+    finally:
+        # 그만두기로 상태를 지운 뒤에도 돌던 단계가 상태를 더 남겼을 수 있다
+        if thread_id and not waiting:
+            checkpointer.delete_thread(thread_id)
+
+
+def _wait_for_answer(sessions: sessionmaker[Session], run_id: int, question: dict) -> bool:
+    """질문을 남기고 NEEDS_USER로 바꾼다. 그사이 그만뒀으면 False."""
+    with sessions.begin() as session:
+        run = lock_running(session, run_id)
+        if run is None:
+            return False
+        run.questions.append(
+            Question(
+                seq=len(run.questions) + 1,
+                topic=question["topic"],
+                lender_id=question["lenderId"],
+                text=question["text"],
+                chips=question["chips"],
+            )
+        )
+        run.status = "NEEDS_USER"
+        return True
 
 
 def _record(sessions: sessionmaker[Session], run_id: int, state: dict) -> bool:

@@ -8,6 +8,7 @@ from uuid import UUID
 from fastapi import APIRouter, BackgroundTasks, Depends, Header
 from langchain_core.language_models import BaseChatModel
 from langchain_openai import ChatOpenAI
+from langgraph.checkpoint.base import BaseCheckpointSaver
 from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -17,7 +18,7 @@ from app.clients.fake import TODAY, FakeBackend
 from app.core.config import get_settings
 from app.core.errors import AppError
 from app.db.models import Run
-from app.db.session import get_sessions
+from app.db.session import get_checkpointer, get_sessions
 from app.schemas.assistant import RunIn, SettingsIn
 from app.services.cashflow import find_shortfall
 from app.services.latest import can_select, read_latest
@@ -57,6 +58,7 @@ Sessions = Annotated[sessionmaker[Session], Depends(get_sessions)]
 Backend = Annotated[FakeBackend, Depends(get_backend)]
 Today = Annotated[date, Depends(get_today)]
 Model = Annotated[BaseChatModel, Depends(get_model)]
+Checkpointer = Annotated[BaseCheckpointSaver, Depends(get_checkpointer)]
 
 
 @router.get("/settings")
@@ -92,6 +94,7 @@ def create_run(
     backend: Backend,
     today: Today,
     model: Model,
+    checkpointer: Checkpointer,
 ) -> dict:
     chosen = set(body.contract_ids)
     with sessions.begin() as session:
@@ -108,7 +111,9 @@ def create_run(
         # shortcut: 이 서버의 스레드에서 돈다. 서버가 죽으면 이어서 돌지 않고 60초 뒤 TIMEOUT이 된다,
         # 실행이 몰려 스레드가 모자라면 작업 큐로 옮긴다
         context = AgentContext(user_id, today, backend)
-        background.add_task(execute, sessions, model, context, run_id, shortfall, chosen)
+        background.add_task(
+            execute, sessions, model, checkpointer, context, run_id, shortfall, chosen
+        )
     return response
 
 

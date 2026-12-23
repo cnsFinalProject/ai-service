@@ -11,7 +11,7 @@ from app.api.assistant import get_backend, get_model
 from app.clients import BackendError
 from app.clients.fake import FakeBackend
 from app.db.models import OutboxEvent, Run, Setting
-from app.db.session import get_sessions
+from app.db.session import get_checkpointer, get_sessions
 from app.main import app
 from app.services.latest import split_shortfall
 from tests.test_agent_loop import FakeModel, calls, finish
@@ -32,9 +32,10 @@ def backend():
 
 
 @pytest.fixture
-def client(sessions, backend):
+def client(sessions, checkpointer, backend):
     app.dependency_overrides = {
         get_sessions: lambda: sessions,
+        get_checkpointer: lambda: checkpointer,
         get_backend: lambda: backend,
         get_model: lambda: FakeModel(messages=iter([READ, *finish()])),
     }

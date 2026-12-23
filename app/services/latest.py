@@ -7,8 +7,14 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.clients.fake import FakeBackend
-from app.db.models import Draft, Run
-from app.services.cashflow import first_shortfall, read_cashflow, remaining
+from app.db.models import Draft, Question, Run
+from app.services.cashflow import (
+    first_shortfall,
+    incomes,
+    read_cashflow,
+    read_transactions,
+    remaining,
+)
 from app.services.runs import expire_runs
 from app.services.settings import get_setting
 
@@ -23,7 +29,7 @@ def read_latest(session: Session, user_id: int, backend: FakeBackend, today: dat
     view = {
         "assistantEnabled": get_setting(session, user_id)["enabled"],
         "run": None,
-        "question": None,  # 되묻기(4단계)에서 채운다
+        "question": None,
         "draft": None,
         "lastRejection": None,
         "contracts": [],
@@ -33,6 +39,8 @@ def read_latest(session: Session, user_id: int, backend: FakeBackend, today: dat
     expire_runs(session, user_id)
     if run := _newest(session, Run, user_id):
         view["run"] = _run(run)
+        if run.status == "NEEDS_USER":
+            view["question"] = _question(run.questions[-1], user_id, backend, today)
     if draft := _newest(session, Draft, user_id):
         view["draft"] = _draft(draft)
         view["lastRejection"] = _last_rejection(draft)
@@ -56,6 +64,16 @@ def _run(run: Run) -> dict:
         "errorCode": run.error_code,
         "startedAt": run.started_at,
         "warnings": run.warnings,
+    }
+
+
+def _question(question: Question, user_id: int, backend: FakeBackend, today: date) -> dict:
+    return {
+        "questionId": question.question_id,
+        "text": question.text,
+        "chips": question.chips,
+        # 거래내역은 저장하지 않는다. 화면을 그릴 때마다 다시 읽는다
+        "recentIncome": incomes(read_transactions(backend, user_id, today)),
     }
 
 

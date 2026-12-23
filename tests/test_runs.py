@@ -4,6 +4,7 @@ from datetime import UTC, date, datetime, timedelta
 from uuid import uuid4
 
 import pytest
+from langgraph.checkpoint.memory import InMemorySaver
 from openai import OpenAIError
 from sqlalchemy import select
 
@@ -30,7 +31,8 @@ def start(sessions, key=None, no_shortfall=False, contract_ids=frozenset({1})) -
 def run_loop(sessions, run_id, replies, chosen=frozenset({1})):
     context = AgentContext(7, TODAY, FakeBackend())
     shortfall = find_shortfall(context.backend, 7, TODAY)
-    execute(sessions, FakeModel(messages=iter(replies)), context, run_id, shortfall, set(chosen))
+    model = FakeModel(messages=iter(replies))
+    execute(sessions, model, InMemorySaver(), context, run_id, shortfall, set(chosen))
 
 
 def events(session) -> list[str]:

@@ -10,6 +10,7 @@ class Settings(BaseSettings):
 
     app_name: str = "ai-service"
     database_url: str = "postgresql+psycopg://ai:ai@localhost:5433/ai"
+    admin_database_url: str = ""  # 켜질 때 도우미 상태 표를 만드는 계정. 비어 있으면 건너뛴다
     openai_api_key: str = ""
     openai_model: str = ""
     kafka_bootstrap_servers: str = ""  # 비어 있으면 Kafka 없이 뜬다

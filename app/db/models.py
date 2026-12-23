@@ -62,6 +62,7 @@ class Run(Base):
 
     contracts: Mapped[list["RunContract"]] = relationship()
     draft: Mapped["Draft | None"] = relationship()
+    questions: Mapped[list["Question"]] = relationship(order_by="Question.seq")
 
     # 고칠 때마다 ver를 올리고, 그사이 다른 쪽이 고쳤으면 StaleDataError를 낸다
     __mapper_args__: ClassVar = {"version_id_col": version}
@@ -76,6 +77,25 @@ class RunContract(Base):
         "excn_sn", ForeignKey("tb_asst_excn_t.sn"), primary_key=True
     )
     contract_id: Mapped[int] = mapped_column("ctrt_sn", primary_key=True)
+
+
+class Question(Base):
+    """실행 중에 사용자에게 물은 것 하나와 그 답."""
+
+    __tablename__ = "tb_asst_qstn_d"
+
+    id: Mapped[int] = mapped_column("sn", primary_key=True)
+    question_id: Mapped[uuid.UUID] = db_default("rls_id")
+    run_id: Mapped[int] = mapped_column("excn_sn", ForeignKey("tb_asst_excn_t.sn"))
+    seq: Mapped[int] = mapped_column("seq", SmallInteger)
+    topic: Mapped[str] = mapped_column("tpc_cd")
+    lender_id: Mapped[int | None] = mapped_column("crdtr_mbr_sn")
+    text: Mapped[str] = mapped_column("qstn_cn")
+    chips: Mapped[list] = mapped_column("chip_cn")
+    answer: Mapped[str | None] = mapped_column("rspns_vl")
+    remember: Mapped[bool] = db_default("mmry_yn")
+    asked_at: Mapped[datetime] = db_default("qstn_dt")
+    answered_at: Mapped[datetime | None] = mapped_column("rspns_dt")
 
 
 class Draft(Base):
