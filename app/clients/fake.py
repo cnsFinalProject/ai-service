@@ -2,7 +2,7 @@
 
 from datetime import date
 
-# shortcut: 가짜 데이터가 2027년 2 · 3월이라 오늘도 고정한다, 내부 API를 붙이면(8단계) 한국 날짜로 바꾼다
+# 가짜 데이터가 2027년 2 · 3월이라 오늘도 고정한다. 내부 API를 붙이면 한국 날짜를 쓴다
 TODAY = date(2027, 2, 21)
 PAGE_SIZE = 2
 # 명세의 ChangeLimits
@@ -17,7 +17,7 @@ LIMITS = {
 
 
 class FakeBackend:
-    # shortcut: 메모리 속 고정 데이터, 내부 API가 열리면(8단계) httpx 클라이언트로 바꾼다
+    # shortcut: 메모리 속 고정 데이터, SERVICE_TOKEN을 넣으면 HttpBackend를 쓴다
     def __init__(self):
         self.contracts = {
             7: [
@@ -55,6 +55,10 @@ class FakeBackend:
     def borrowed_contracts(self, user_id: int) -> list[dict]:
         """INT-CTR-03"""
         return self.contracts.get(user_id, [])
+
+    def validate_change(self, contract_id: int, kind: str, schedule: list[dict]) -> list[str]:
+        """INT-CTR-04"""
+        return []
 
     def remaining_installments(self, contract_id: int) -> list[dict]:
         """INT-TR-02"""

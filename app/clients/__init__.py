@@ -23,7 +23,7 @@ def try_read(default, read, *args):
 
 
 class RetryingReads:
-    """client를 감싸, 다시 해 볼 만한 실패면 두 번까지 다시 부른다. 조회만 있는 client에만 쓴다."""
+    """client를 감싸, 다시 해 볼 만한 실패면 두 번까지 다시 부른다. 저장하지 않는 호출만 있는 client에 쓴다."""
 
     def __init__(self, client):
         self._client = client

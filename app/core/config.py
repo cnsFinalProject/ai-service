@@ -10,6 +10,7 @@ class Settings(BaseSettings):
 
     app_name: str = "ai-service"
     database_url: str = "postgresql+psycopg://ai:ai@localhost:5433/ai"
+    service_token: str = ""  # 비어 있으면 contract · trade 대신 가짜 데이터로 돈다
     admin_database_url: str = ""  # 켜질 때 도우미 상태 표를 만드는 계정. 비어 있으면 건너뛴다
     openai_api_key: str = ""
     openai_model: str = ""

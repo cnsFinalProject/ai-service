@@ -10,6 +10,7 @@ from app.agent.context import AgentContext
 from app.agent.state import AssistantState
 from app.agent.tools.simulate import make_plan, refuse
 from app.schemas.draft import DraftItemProposal, DraftProposal
+from app.services.drafts import change_request
 
 MAX_CHECK_FEEDBACK = 2
 
@@ -37,6 +38,15 @@ def save_draft(
     plan, reasons = make_plan(runtime.context, after)
     if not reasons:
         reasons = [f"{name}가 false다" for name, passed in plan["checks"].items() if not passed]
+    if not reasons:
+        backend = runtime.context.backend
+        reasons = [
+            f"약속 {s['contractId']}: {error}"
+            for s in plan["schedules"]
+            for error in backend.validate_change(
+                s["contractId"], *change_request(s["before"], s["after"])
+            )
+        ]
     if reasons:
         if _failed_checks(runtime.state["messages"]) >= MAX_CHECK_FEEDBACK:
             raise DraftCheckFailed(reasons)

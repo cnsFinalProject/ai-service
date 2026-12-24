@@ -1,9 +1,11 @@
 """앱용 API (API-AI-01 ~ 05, 07, 09 ~ 11). gateway가 /api/v1을 떼지 않고 넘긴다."""
 
-from datetime import date
+import logging
+from datetime import date, datetime
 from functools import lru_cache
 from typing import Annotated
 from uuid import UUID
+from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Header
 from langchain_core.embeddings import Embeddings
@@ -20,6 +22,7 @@ from app.agent.runner import execute
 from app.agent.tools.ask import UNKNOWN
 from app.clients import RetryingReads, try_read
 from app.clients.fake import TODAY, FakeBackend
+from app.clients.http import HttpBackend
 from app.core.config import get_settings
 from app.core.errors import AppError
 from app.db.models import Run, acting_user
@@ -32,6 +35,7 @@ from app.services.rejections import EMBEDDING_MODEL
 from app.services.runs import answer_question, fail, find_same_request, mask, start_run
 from app.services.settings import get_setting, require_on, turn_off, turn_on
 
+logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/v1/assistant", tags=["assistant"])
 
 
@@ -79,12 +83,20 @@ def get_embedder() -> Embeddings:
 
 
 @lru_cache
-def get_backend() -> FakeBackend:
-    return RetryingReads(FakeBackend())
+def get_backend() -> FakeBackend | HttpBackend:
+    settings = get_settings()
+    if not settings.service_token:
+        logger.warning("SERVICE_TOKEN이 없어 가짜 약속 데이터로 돈다")
+        return RetryingReads(FakeBackend())
+    return RetryingReads(
+        HttpBackend(settings.contract_base_url, settings.trade_base_url, settings.service_token)
+    )
 
 
 def get_today() -> date:
-    return TODAY
+    if not get_settings().service_token:
+        return TODAY
+    return datetime.now(ZoneInfo("Asia/Seoul")).date()
 
 
 UserId = Annotated[int, Depends(get_user_id)]

@@ -6,6 +6,8 @@ from app.agent.context import AgentContext
 from app.clients import BackendError
 from app.services.cashflow import read_cashflow, remaining
 
+INSTALLMENT_FIELDS = ("no", "subNo", "due", "amount", "paidAmount", "pendingAmount", "status")
+
 
 def borrowed_contract(ctx: AgentContext, contract_id: int) -> dict:
     """계약 번호는 LLM이 고르므로, 이 사용자가 빌린 약속인지 서버가 다시 본다."""
@@ -33,7 +35,7 @@ def get_installments(contract_id: int, runtime: ToolRuntime[AgentContext]) -> di
     items = ctx.backend.remaining_installments(contract_id)
     return {
         "contractId": contract_id,
-        "installments": items,
+        "installments": [{key: item[key] for key in INSTALLMENT_FIELDS} for item in items],
         "remainingAmount": sum(remaining(i) for i in items),
     }
 

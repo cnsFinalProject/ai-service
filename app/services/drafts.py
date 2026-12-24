@@ -14,9 +14,7 @@ def build_draft(user_id: int, saved: dict, contracts: list[dict], chosen: set[in
     items, kinds, days = [], set(), []
     for item in saved["items"]:
         contract = by_id[item["contractId"]]
-        before = _by_no(
-            [{**row, "amount": remaining(row)} for row in item["before"] if remaining(row) > 0]
-        )
+        before = _unfinished(item["before"])
         after = _by_no(item["after"])
         for no, rows in before.items():
             if kind := _change(rows, after[no]):
@@ -47,6 +45,18 @@ def build_draft(user_id: int, saved: dict, contracts: list[dict], chosen: set[in
         change_requests_left=min(_requests_left(by_id[i.contract_id]["limits"]) for i in items),
         items=items,
     )
+
+
+def change_request(before: list[dict], after: list[dict]) -> tuple[str, list[dict]]:
+    """약속 하나의 바꾼 일정을 contract에 보낼 종류와 회차 줄로 바꾼다."""
+    old, new = _unfinished(before), _by_no(after)
+    # contract에는 BOTH가 없어, 하나라도 나누면 SPLIT으로 보낸다
+    split = any(_change(rows, new[no]) == "SPLIT" for no, rows in old.items())
+    return "SPLIT" if split else "POSTPONE", _labeled(old, new)
+
+
+def _unfinished(installments: list[dict]) -> dict[int, list[dict]]:
+    return _by_no([{**i, "amount": remaining(i)} for i in installments if remaining(i) > 0])
 
 
 def _requests_left(limits: dict) -> int:
