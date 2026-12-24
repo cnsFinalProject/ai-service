@@ -74,8 +74,13 @@ class Run(Base):
     ended_at: Mapped[datetime | None] = mapped_column("end_dt")
     version: Mapped[int] = mapped_column("ver")
 
+    # 다시 부탁한 실행(REVISE)에만 있다. 고칠 요청안과 부탁한 글
+    base_draft_id: Mapped[int | None] = mapped_column(
+        "bss_drft_sn", ForeignKey("tb_asst_drft_t.sn")
+    )
+    revise_text: Mapped[str | None] = mapped_column("mdfcn_dmnd_cn")
     contracts: Mapped[list["RunContract"]] = relationship()
-    draft: Mapped["Draft | None"] = relationship()
+    draft: Mapped["Draft | None"] = relationship(foreign_keys="Draft.run_id")
     questions: Mapped[list["Question"]] = relationship(order_by="Question.seq")
 
     # 고칠 때마다 ver를 올리고, 그사이 다른 쪽이 고쳤으면 StaleDataError를 낸다

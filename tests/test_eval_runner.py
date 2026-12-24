@@ -118,7 +118,6 @@ def test_rejection_event_changes_the_sent_draft(sessions, checkpointer):
 
 
 def test_missing_features_are_not_run():
-    assert unsupported(case(reviseText="더 미뤄 줘"))
     assert unsupported(case(memory=[{"question": "plan_style"}]))
     assert unsupported(case()) is None
 

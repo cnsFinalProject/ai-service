@@ -26,23 +26,40 @@ STEPS = [
 
 
 def find_same_request(
-    session: Session, user_id: int, key: UUID, contract_ids: set[int]
+    session: Session,
+    user_id: int,
+    key: UUID,
+    contract_ids: set[int],
+    base_draft_id: int | None = None,
+    revise_text: str | None = None,
 ) -> Run | None:
     """같은 Idempotency-Key로 이미 시작한 실행. 내용이 다르면 거절한다."""
     run = session.scalar(select(Run).where(Run.user_id == user_id, Run.idempotency_key == key))
-    if run and (run.kind != "CREATE" or {c.contract_id for c in run.contracts} != contract_ids):
+    asked = (base_draft_id, revise_text, contract_ids)
+    if (
+        run
+        and (run.base_draft_id, run.revise_text, {c.contract_id for c in run.contracts}) != asked
+    ):
         raise AppError("IDEMPOTENCY_KEY_REUSED")
     return run
 
 
 def start_run(
-    session: Session, user_id: int, key: UUID, contract_ids: set[int], no_shortfall: bool
+    session: Session,
+    user_id: int,
+    key: UUID,
+    contract_ids: set[int],
+    no_shortfall: bool,
+    base_draft_id: int | None = None,
+    revise_text: str | None = None,
 ) -> Run:
     """실행 한 줄과 체크한 약속을 넣는다. 모자람이 없으면 LLM 없이 바로 끝난 실행이 된다."""
     expire_runs(session, user_id)
     run = Run(
         user_id=user_id,
-        kind="CREATE",
+        kind="REVISE" if base_draft_id else "CREATE",
+        base_draft_id=base_draft_id,
+        revise_text=revise_text,
         idempotency_key=key,
         status="SUCCEEDED" if no_shortfall else "RUNNING",
         no_shortfall=no_shortfall,
@@ -96,7 +113,20 @@ def answer_question(run: Run, question_id: UUID, value: str, remember: bool) -> 
 def succeed(session: Session, run: Run, draft: Draft) -> None:
     _end(session, run, "SUCCEEDED")
     run.draft = draft
+    if run.base_draft_id:
+        # 새 요청안이 나온 뒤에만 이전 것을 버린다. 고치다 실패하면 이전 것이 그대로 남는다
+        base = session.get(Draft, run.base_draft_id, with_for_update=True, populate_existing=True)
+        if base.status == "READY":
+            discard(base)
     add_signal(session, run.user_id, "ASSISTANT_DRAFT_READY", run.run_id)
+
+
+def decline(session: Session, run: Run) -> None:
+    """감액처럼 들어줄 수 없는 부탁. 이전 요청안은 그대로 두고 앱이 안내 문구를 띄운다."""
+    base_run = session.get_one(Run, session.get_one(Draft, run.base_draft_id).run_id)
+    # 화면에 남는 것은 이전 요청안이라 그 요청안의 경고도 이어 보여 준다
+    run.warnings = [*base_run.warnings, {"code": "REVISE_DECLINED"}]
+    _end(session, run, "SUCCEEDED")
 
 
 def discard(draft: Draft) -> None:

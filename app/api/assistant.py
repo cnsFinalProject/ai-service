@@ -1,4 +1,4 @@
-"""앱용 API (API-AI-01 ~ 07, 09 ~ 11). gateway가 /api/v1을 떼지 않고 넘긴다."""
+"""앱용 API (API-AI-01 ~ 11). gateway가 /api/v1을 떼지 않고 넘긴다."""
 
 import logging
 from datetime import date, datetime
@@ -17,7 +17,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.agent.context import AgentContext
-from app.agent.loop import first_request
+from app.agent.loop import first_request, revise_request
 from app.agent.runner import execute
 from app.agent.tools.ask import UNKNOWN
 from app.clients import RetryingReads, try_read
@@ -27,7 +27,7 @@ from app.core.config import get_settings
 from app.core.errors import AppError
 from app.db.models import Draft, Run, acting_user
 from app.db.session import get_checkpointer, get_sessions
-from app.schemas.assistant import AnswerIn, MemoryIn, RunIn, SettingsIn
+from app.schemas.assistant import AnswerIn, MemoryIn, ReviseIn, RunIn, SettingsIn
 from app.services.cashflow import first_shortfall, read_cashflow, read_dues
 from app.services.latest import can_select, read_latest
 from app.services.memories import get_memory, list_memories, load_memories, remember_answer
@@ -207,7 +207,8 @@ def answer_run(
             remember_answer(session, user_id, run.questions[-1])
         chosen = {c.contract_id for c in run.contracts}
         response, run_sn = {"status": run.status}, run.id
-    context = AgentContext(user_id, today, backend, memories, sessions, embedder)
+        revising = run.kind == "REVISE"
+    context = AgentContext(user_id, today, backend, memories, sessions, embedder, revising)
     step = Command(resume=answer)
     background.add_task(
         execute, sessions, model, checkpointer, context, run_sn, chosen, step, fallback
@@ -229,8 +230,49 @@ def stop_run(run_id: UUID, user_id: UserId, sessions: Sessions) -> dict:
 def discard_draft(draft_id: UUID, user_id: UserId, sessions: Sessions) -> dict:
     with sessions.begin() as session:
         draft = _lock_my_draft(session, draft_id, user_id)
+        _require_ready(draft)
         discard(draft)
         return {"status": draft.status}
+
+
+@router.post("/drafts/{draft_id}/revise", status_code=202)
+def revise_draft(
+    draft_id: UUID,
+    body: ReviseIn,
+    idempotency_key: Annotated[UUID, Header()],
+    background: BackgroundTasks,
+    user_id: UserId,
+    sessions: Sessions,
+    backend: Backend,
+    today: Today,
+    model: Model,
+    fallback: Fallback,
+    embedder: Embedder,
+    checkpointer: Checkpointer,
+) -> dict:
+    text = mask(body.text)
+    with sessions.begin() as session:
+        require_on(session, user_id)
+        draft = _lock_my_draft(session, draft_id, user_id)
+        # 못 읽어서 빠졌던 약속도 다시 읽게, 요청안이 아니라 처음 체크한 약속으로 돌린다
+        chosen = {c.contract_id for c in session.get_one(Run, draft.run_id).contracts}
+        base = {"base_draft_id": draft.id, "revise_text": text}
+        # 고치고 나면 이전 요청안은 버려진다. 같은 요청의 재시도가 INVALID_STATE를 받지 않게 먼저 본다
+        if same := find_same_request(session, user_id, idempotency_key, chosen, **base):
+            return _started(same)
+        _require_ready(draft)
+        _, unread = read_dues(backend, user_id)
+        if chosen <= set(unread):
+            raise AppError("UPSTREAM_UNAVAILABLE")
+        run = start_run(session, user_id, idempotency_key, chosen, no_shortfall=False, **base)
+        response, run_id = _started(run), run.id
+        step = revise_request(draft, text)
+        memories = load_memories(session, user_id)
+    context = AgentContext(user_id, today, backend, memories, sessions, embedder, revising=True)
+    background.add_task(
+        execute, sessions, model, checkpointer, context, run_id, chosen, step, fallback
+    )
+    return response
 
 
 @router.get("/memories")
@@ -268,15 +310,18 @@ def _lock_mine(session: Session, run_id: UUID, user_id: int) -> Run:
 
 
 def _lock_my_draft(session: Session, draft_id: UUID, user_id: int) -> Draft:
-    """보내기 전(READY)인 내 요청안. 이미 보냈거나 끝난 것은 고치거나 버릴 수 없다."""
     draft = session.scalar(
         select(Draft).where(Draft.draft_id == draft_id, Draft.user_id == user_id).with_for_update()
     )
     if draft is None:
         raise AppError("DRAFT_NOT_FOUND")
+    return draft
+
+
+def _require_ready(draft: Draft) -> None:
+    """이미 보냈거나 끝난 요청안은 고치거나 버릴 수 없다."""
     if draft.status != "READY":
         raise AppError("INVALID_STATE", status=draft.status)
-    return draft
 
 
 def _started(run: Run) -> dict:
