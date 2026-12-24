@@ -145,6 +145,18 @@ def test_stop(on, sessions):
         assert session.scalar(select(func.count(OutboxEvent.id))) == 0
 
 
+def test_discard(on):
+    run(on)
+    draft_id = on.get(f"{BASE}/runs/latest").json()["draft"]["draftId"]
+    path = f"{BASE}/drafts/{draft_id}/discard"
+    assert error(on.post(path, headers={"X-User-Id": "8"})) == (404, "DRAFT_NOT_FOUND")
+    assert on.post(path).json() == {"status": "DISCARDED"}
+    again = on.post(path)
+    assert error(again) == (409, "INVALID_STATE")
+    assert again.json()["details"] == {"status": "DISCARDED"}
+    assert on.get(f"{BASE}/runs/latest").json()["draft"]["status"] == "DISCARDED"
+
+
 def test_settings(client, backend, sessions):
     path = f"{BASE}/settings"
     assert client.get(path).json() == {"enabled": False, "consentVersion": None}
