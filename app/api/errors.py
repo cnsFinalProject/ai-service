@@ -26,6 +26,7 @@ ERRORS = {
     "CONSENT_REQUIRED": (422, "도우미를 켜고 동의해야 쓸 수 있어요."),
     "RUN_IN_PROGRESS": (409, "도우미가 이미 일정을 짜고 있어요."),
     "CONTRACT_NOT_SELECTABLE": (409, "지금은 일정을 바꿀 수 없는 약속이 있어요."),
+    "DRAFT_NOT_FOUND": (404, "요청안을 찾을 수 없어요."),
     "RUN_NOT_FOUND": (404, "도우미 실행 기록을 찾을 수 없어요."),
     "MEMORY_NOT_FOUND": (404, "기억한 답을 찾을 수 없어요."),
 }

@@ -5,7 +5,7 @@ from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
 from langgraph.checkpoint.postgres import PostgresSaver
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -97,6 +97,11 @@ def succeed(session: Session, run: Run, draft: Draft) -> None:
     _end(session, run, "SUCCEEDED")
     run.draft = draft
     add_signal(session, run.user_id, "ASSISTANT_DRAFT_READY", run.run_id)
+
+
+def discard(draft: Draft) -> None:
+    """요청안을 버린다. 보내기 전이라 계약은 바뀌지 않는다."""
+    draft.status, draft.ended_at = "DISCARDED", func.now()
 
 
 def fail(session: Session, run: Run, error_code: str) -> None:

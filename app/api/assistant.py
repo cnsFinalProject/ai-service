@@ -1,4 +1,4 @@
-"""앱용 API (API-AI-01 ~ 05, 07, 09 ~ 11). gateway가 /api/v1을 떼지 않고 넘긴다."""
+"""앱용 API (API-AI-01 ~ 07, 09 ~ 11). gateway가 /api/v1을 떼지 않고 넘긴다."""
 
 import logging
 from datetime import date, datetime
@@ -25,14 +25,21 @@ from app.clients.fake import TODAY, FakeBackend
 from app.clients.http import HttpBackend
 from app.core.config import get_settings
 from app.core.errors import AppError
-from app.db.models import Run, acting_user
+from app.db.models import Draft, Run, acting_user
 from app.db.session import get_checkpointer, get_sessions
 from app.schemas.assistant import AnswerIn, MemoryIn, RunIn, SettingsIn
 from app.services.cashflow import first_shortfall, read_cashflow, read_dues
 from app.services.latest import can_select, read_latest
 from app.services.memories import get_memory, list_memories, load_memories, remember_answer
 from app.services.rejections import EMBEDDING_MODEL
-from app.services.runs import answer_question, fail, find_same_request, mask, start_run
+from app.services.runs import (
+    answer_question,
+    discard,
+    fail,
+    find_same_request,
+    mask,
+    start_run,
+)
 from app.services.settings import get_setting, require_on, turn_off, turn_on
 
 logger = logging.getLogger(__name__)
@@ -218,6 +225,14 @@ def stop_run(run_id: UUID, user_id: UserId, sessions: Sessions) -> dict:
         return _started(run)
 
 
+@router.post("/drafts/{draft_id}/discard")
+def discard_draft(draft_id: UUID, user_id: UserId, sessions: Sessions) -> dict:
+    with sessions.begin() as session:
+        draft = _lock_my_draft(session, draft_id, user_id)
+        discard(draft)
+        return {"status": draft.status}
+
+
 @router.get("/memories")
 def read_memories(user_id: UserId, sessions: Sessions, backend: Backend) -> dict:
     with sessions() as session:
@@ -250,6 +265,18 @@ def _lock_mine(session: Session, run_id: UUID, user_id: int) -> Run:
     if run is None:
         raise AppError("RUN_NOT_FOUND")
     return run
+
+
+def _lock_my_draft(session: Session, draft_id: UUID, user_id: int) -> Draft:
+    """보내기 전(READY)인 내 요청안. 이미 보냈거나 끝난 것은 고치거나 버릴 수 없다."""
+    draft = session.scalar(
+        select(Draft).where(Draft.draft_id == draft_id, Draft.user_id == user_id).with_for_update()
+    )
+    if draft is None:
+        raise AppError("DRAFT_NOT_FOUND")
+    if draft.status != "READY":
+        raise AppError("INVALID_STATE", status=draft.status)
+    return draft
 
 
 def _started(run: Run) -> dict:
