@@ -7,7 +7,7 @@ from langchain.messages import ToolMessage
 from sqlalchemy import select
 
 from app.clients import BackendError
-from app.db.models import Question, Run
+from app.db.models import OutboxEvent, Question, Run
 from tests.test_agent_loop import FakeModel, finish
 from tests.test_ask import ASK_INCOME, ASK_SHARE, checkpoints, replies, with_second_contract
 from tests.test_run_api import (  # noqa: F401 - 픽스처
@@ -90,6 +90,9 @@ def test_second_question_waits_again(on, backend, sessions):  # noqa: F811
     with sessions() as session:
         saved = session.scalars(select(Question).order_by(Question.seq))
         assert [q.answer for q in saved] == ["3/5", "이 약속만 바꿔요"]
+        events = session.scalars(select(OutboxEvent)).all()
+        asked = [e.event_id for e in events if e.payload["type"] == "ASSISTANT_QUESTION"]
+        assert len(set(asked)) == 2
 
 
 def test_waiting_time_is_not_counted(on, sessions):  # noqa: F811

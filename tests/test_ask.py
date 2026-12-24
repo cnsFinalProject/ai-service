@@ -4,7 +4,7 @@ from datetime import date
 
 import pytest
 from langgraph.checkpoint.memory import InMemorySaver
-from sqlalchemy import func, select, text
+from sqlalchemy import select, text
 
 from app.agent.context import AgentContext
 from app.agent.loop import build_agent
@@ -52,8 +52,9 @@ def test_question_stops_the_run_and_is_shown(on, sessions):  # noqa: F811
         [saved] = session.scalars(select(Question))
         assert (saved.seq, saved.topic, saved.lender_id) == (1, "NEXT_INCOME_DATE", None)
         assert question["questionId"] == str(saved.question_id)
-        # 질문은 알림을 보내지 않는다
-        assert session.scalar(select(func.count()).select_from(OutboxEvent)) == 0
+        [event] = session.scalars(select(OutboxEvent))
+        assert event.payload["type"] == "ASSISTANT_QUESTION"
+        assert event.payload["targetUserIds"] == [7]
     assert checkpoints(sessions) > 0
 
 

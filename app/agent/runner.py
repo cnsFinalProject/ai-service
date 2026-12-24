@@ -28,6 +28,7 @@ from app.services.runs import (
     succeed,
     working_since,
 )
+from app.services.signals import add_signal
 
 log = logging.getLogger(__name__)
 
@@ -95,7 +96,7 @@ def execute(
 
 
 def _wait_for_answer(sessions: sessionmaker[Session], run_id: int, question: dict) -> bool:
-    """질문을 남기고 NEEDS_USER로 바꾼다. 그사이 그만뒀으면 False."""
+    """질문을 남기고 NEEDS_USER로 바꾸고 알린다. 그사이 그만뒀으면 False."""
     with sessions.begin() as session:
         run = lock_running(session, run_id)
         if run is None:
@@ -110,6 +111,8 @@ def _wait_for_answer(sessions: sessionmaker[Session], run_id: int, question: dic
             )
         )
         run.status = "NEEDS_USER"
+        seq = run.questions[-1].seq
+        add_signal(session, run.user_id, "ASSISTANT_QUESTION", run.run_id, seq=seq)
         return True
 
 
