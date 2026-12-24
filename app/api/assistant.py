@@ -1,0 +1,256 @@
+"""앱용 API (API-AI-01 ~ 05, 07, 09 ~ 11). gateway가 /api/v1을 떼지 않고 넘긴다."""
+
+import logging
+from datetime import date, datetime
+from functools import lru_cache
+from typing import Annotated
+from uuid import UUID
+from zoneinfo import ZoneInfo
+
+from fastapi import APIRouter, BackgroundTasks, Depends, Header
+from langchain_core.embeddings import Embeddings
+from langchain_core.language_models import BaseChatModel
+from langchain_openai import ChatOpenAI, OpenAIEmbeddings
+from langgraph.checkpoint.base import BaseCheckpointSaver
+from langgraph.types import Command
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session, sessionmaker
+
+from app.agent.context import AgentContext
+from app.agent.loop import first_request
+from app.agent.runner import execute
+from app.agent.tools.ask import UNKNOWN
+from app.clients import RetryingReads, try_read
+from app.clients.fake import TODAY, FakeBackend
+from app.clients.http import HttpBackend
+from app.core.config import get_settings
+from app.core.errors import AppError
+from app.db.models import Run, acting_user
+from app.db.session import get_checkpointer, get_sessions
+from app.schemas.assistant import AnswerIn, MemoryIn, RunIn, SettingsIn
+from app.services.cashflow import first_shortfall, read_cashflow, read_dues
+from app.services.latest import can_select, read_latest
+from app.services.memories import get_memory, list_memories, load_memories, remember_answer
+from app.services.rejections import EMBEDDING_MODEL
+from app.services.runs import answer_question, fail, find_same_request, mask, start_run
+from app.services.settings import get_setting, require_on, turn_off, turn_on
+
+logger = logging.getLogger(__name__)
+router = APIRouter(prefix="/api/v1/assistant", tags=["assistant"])
+
+
+async def get_user_id(x_user_id: Annotated[str | None, Header()] = None) -> int:
+    """gateway가 토큰을 확인하고 넣어 준 회원 번호. 등록자 · 수정자 칸에도 이 회원을 적는다.
+
+    async여야 한다. def면 다른 스레드에서 돌아 acting_user 값이 엔드포인트에 전해지지 않는다.
+    """
+    if not (x_user_id and x_user_id.isascii() and x_user_id.isdigit()):
+        raise AppError("UNAUTHENTICATED")
+    user_id = int(x_user_id)
+    acting_user.set(user_id)
+    return user_id
+
+
+@lru_cache
+def get_model() -> BaseChatModel:
+    settings = get_settings()
+    if not (settings.openai_api_key and settings.openai_model):
+        raise RuntimeError("OPENAI_API_KEY와 OPENAI_MODEL이 있어야 도우미를 실행할 수 있다")
+    return _chat_model(settings.openai_model)
+
+
+@lru_cache
+def get_fallback_model() -> BaseChatModel | None:
+    """기본 모델이 끝내 실패했을 때 부를 모델. 설정이 비어 있으면 없이 돈다."""
+    name = get_settings().openai_fallback_model
+    return _chat_model(name) if name else None
+
+
+def _chat_model(name: str) -> ChatOpenAI:
+    # 호출 한 번은 20초까지만 기다린다. 실행 전체는 60초다. 재시도는 루프의 미들웨어가 한다
+    return ChatOpenAI(model=name, api_key=get_settings().openai_api_key, timeout=20, max_retries=0)
+
+
+def get_embedder() -> Embeddings:
+    # 원문을 그대로 보낸다. 기본값은 토큰으로 자르려고 실행 중에 토큰 표를 내려받는다
+    return OpenAIEmbeddings(
+        model=EMBEDDING_MODEL,
+        api_key=get_settings().openai_api_key,
+        check_embedding_ctx_length=False,
+        timeout=5,
+        max_retries=1,
+    )
+
+
+@lru_cache
+def get_backend() -> FakeBackend | HttpBackend:
+    settings = get_settings()
+    if not settings.service_token:
+        logger.warning("SERVICE_TOKEN이 없어 가짜 약속 데이터로 돈다")
+        return RetryingReads(FakeBackend())
+    return RetryingReads(
+        HttpBackend(settings.contract_base_url, settings.trade_base_url, settings.service_token)
+    )
+
+
+def get_today() -> date:
+    if not get_settings().service_token:
+        return TODAY
+    return datetime.now(ZoneInfo("Asia/Seoul")).date()
+
+
+UserId = Annotated[int, Depends(get_user_id)]
+Sessions = Annotated[sessionmaker[Session], Depends(get_sessions)]
+Backend = Annotated[FakeBackend, Depends(get_backend)]
+Today = Annotated[date, Depends(get_today)]
+Model = Annotated[BaseChatModel, Depends(get_model)]
+Fallback = Annotated[BaseChatModel | None, Depends(get_fallback_model)]
+Embedder = Annotated[Embeddings, Depends(get_embedder)]
+Checkpointer = Annotated[BaseCheckpointSaver, Depends(get_checkpointer)]
+
+
+@router.get("/settings")
+def read_settings(user_id: UserId, sessions: Sessions) -> dict:
+    with sessions() as session:
+        return get_setting(session, user_id)
+
+
+@router.put("/settings")
+def change_settings(body: SettingsIn, user_id: UserId, sessions: Sessions) -> dict:
+    with sessions.begin() as session:
+        if body.enabled:
+            turn_on(session, user_id, body.consent_version)
+        else:
+            turn_off(session, user_id)
+        session.flush()
+        return get_setting(session, user_id)
+
+
+@router.get("/runs/latest")
+def latest(user_id: UserId, sessions: Sessions, backend: Backend, today: Today) -> dict:
+    with sessions.begin() as session:
+        return read_latest(session, user_id, backend, today)
+
+
+@router.post("/runs", status_code=202)
+def create_run(
+    body: RunIn,
+    idempotency_key: Annotated[UUID, Header()],
+    background: BackgroundTasks,
+    user_id: UserId,
+    sessions: Sessions,
+    backend: Backend,
+    today: Today,
+    model: Model,
+    fallback: Fallback,
+    embedder: Embedder,
+    checkpointer: Checkpointer,
+) -> dict:
+    chosen = set(body.contract_ids)
+    with sessions.begin() as session:
+        require_on(session, user_id)
+        if same := find_same_request(session, user_id, idempotency_key, chosen):
+            return _started(same)
+        selectable = {c["contractId"] for c in backend.borrowed_contracts(user_id) if can_select(c)}
+        if not chosen <= selectable:
+            raise AppError("CONTRACT_NOT_SELECTABLE")
+        dues, unread = read_dues(backend, user_id)
+        cashflow = try_read(None, read_cashflow, backend, user_id, today)
+        shortfall = first_shortfall(cashflow, dues, today) if cashflow else None
+        # 들어온 돈을 못 읽었으면 도우미가 물어보면 되니 시작한다
+        enough = cashflow is not None and shortfall is None
+        if chosen <= set(unread) or (enough and unread):
+            # 바꿀 약속이 없거나, 못 읽은 약속 때문에 모자람이 없다고 말할 수 없다
+            raise AppError("UPSTREAM_UNAVAILABLE")
+        run = start_run(session, user_id, idempotency_key, chosen, no_shortfall=enough)
+        response, run_id = _started(run), run.id
+        memories = load_memories(session, user_id)
+    if not enough:
+        # shortcut: 이 서버의 스레드에서 돈다. 서버가 죽으면 이어서 돌지 않고 60초 뒤 TIMEOUT이 된다,
+        # 실행이 몰려 스레드가 모자라면 작업 큐로 옮긴다
+        context = AgentContext(user_id, today, backend, memories, sessions, embedder)
+        step = first_request(shortfall, chosen)
+        background.add_task(
+            execute, sessions, model, checkpointer, context, run_id, chosen, step, fallback
+        )
+    return response
+
+
+@router.post("/runs/{run_id}/answer")
+def answer_run(
+    run_id: UUID,
+    body: AnswerIn,
+    background: BackgroundTasks,
+    user_id: UserId,
+    sessions: Sessions,
+    backend: Backend,
+    today: Today,
+    model: Model,
+    fallback: Fallback,
+    embedder: Embedder,
+    checkpointer: Checkpointer,
+) -> dict:
+    with sessions.begin() as session:
+        run = _lock_mine(session, run_id, user_id)
+        # 기억하기 전에 읽는다. 이 답까지 기억으로 넘기면 멈춘 질문이 답을 받지 않고 지나간다
+        memories = load_memories(session, user_id)
+        answer = answer_question(run, body.question_id, body.value, body.remember)
+        # 「잘 모르겠어요」를 기억하면 다음부터 영영 묻지 않는다
+        if body.remember and answer != UNKNOWN:
+            remember_answer(session, user_id, run.questions[-1])
+        chosen = {c.contract_id for c in run.contracts}
+        response, run_sn = {"status": run.status}, run.id
+    context = AgentContext(user_id, today, backend, memories, sessions, embedder)
+    step = Command(resume=answer)
+    background.add_task(
+        execute, sessions, model, checkpointer, context, run_sn, chosen, step, fallback
+    )
+    return response
+
+
+@router.post("/runs/{run_id}/stop")
+def stop_run(run_id: UUID, user_id: UserId, sessions: Sessions) -> dict:
+    with sessions.begin() as session:
+        run = _lock_mine(session, run_id, user_id)
+        if run.status not in ("RUNNING", "NEEDS_USER"):
+            raise AppError("INVALID_STATE", status=run.status)
+        fail(session, run, "STOPPED_BY_USER")
+        return _started(run)
+
+
+@router.get("/memories")
+def read_memories(user_id: UserId, sessions: Sessions, backend: Backend) -> dict:
+    with sessions() as session:
+        return {"memories": list_memories(session, user_id, backend)}
+
+
+@router.put("/memories/{memory_id}")
+def change_memory(memory_id: UUID, body: MemoryIn, user_id: UserId, sessions: Sessions) -> dict:
+    with sessions.begin() as session:
+        memory = get_memory(session, user_id, memory_id)
+        memory.value, memory.updated_at = mask(body.value), func.now()
+        session.flush()
+        return {
+            "memoryId": memory.memory_id,
+            "value": memory.value,
+            "updatedAt": memory.updated_at,
+        }
+
+
+@router.delete("/memories/{memory_id}", status_code=204)
+def delete_memory(memory_id: UUID, user_id: UserId, sessions: Sessions) -> None:
+    with sessions.begin() as session:
+        session.delete(get_memory(session, user_id, memory_id))
+
+
+def _lock_mine(session: Session, run_id: UUID, user_id: int) -> Run:
+    run = session.scalar(
+        select(Run).where(Run.run_id == run_id, Run.user_id == user_id).with_for_update()
+    )
+    if run is None:
+        raise AppError("RUN_NOT_FOUND")
+    return run
+
+
+def _started(run: Run) -> dict:
+    return {"runId": run.run_id, "status": run.status}

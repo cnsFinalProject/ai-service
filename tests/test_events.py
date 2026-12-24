@@ -1,0 +1,100 @@
+"""받은 이벤트 처리. PostgreSQL이 있어야 돈다."""
+
+from datetime import date
+from uuid import uuid4
+
+import pytest
+from sqlalchemy import select
+
+from app.clients.fake import TODAY, FakeBackend
+from app.db.models import Draft, OutboxEvent, ShortfallCheck
+from app.schemas.events import ChangeAnswered, RepaymentCheck
+from app.services.events import check_repayment, is_new, record_answer
+from app.services.latest import read_latest
+from app.services.settings import turn_on
+from tests.test_agent_loop import calls, finish
+from tests.test_runs import run_loop, start
+
+DUE = date(2027, 2, 28)
+
+
+def check(sessions, user_id=7, due=DUE, backend=None):
+    with sessions.begin() as session:
+        event = RepaymentCheck(userId=user_id, dueDate=due)
+        check_repayment(session, event, backend or FakeBackend(), TODAY)
+
+
+def saved(sessions):
+    with sessions() as session:
+        checks = [
+            (c.result, c.needed, c.expected_balance, c.lacking)
+            for c in session.scalars(select(ShortfallCheck))
+        ]
+        return checks, [e.payload for e in session.scalars(select(OutboxEvent))]
+
+
+@pytest.fixture
+def helper_on(sessions):
+    with sessions.begin() as session:
+        turn_on(session, 7, "v1")
+
+
+@pytest.fixture
+def draft_id(sessions):
+    read = calls(
+        ("list_my_contracts", {}),
+        ("get_installments", {"contract_id": 1}),
+        ("get_cashflow_summary", {}),
+    )
+    run_loop(sessions, start(sessions), [read, *finish()])
+    with sessions() as session:
+        return session.scalar(select(Draft.draft_id))
+
+
+def test_event_is_new_only_once(sessions):
+    event_id = uuid4()
+    for expected in (True, False):
+        with sessions.begin() as session:
+            assert is_new(session, event_id) is expected
+
+
+def test_short_day_is_checked_and_notified_once(sessions, helper_on):
+    check(sessions)
+    check(sessions)  # 같은 날 갚는 다른 약속의 이벤트
+    checks, signals = saved(sessions)
+    assert checks == [("SHORT", 100_000, 70_000, 30_000)]
+    assert [(s["type"], s["dueDate"]) for s in signals] == [("ASSISTANT_SHORTFALL", "2027-02-28")]
+
+
+def test_enough_day_sends_nothing(sessions, helper_on):
+    backend = FakeBackend()
+    backend.balance[7] = 100_000
+    check(sessions, backend=backend)
+    assert saved(sessions) == ([("ENOUGH", 100_000, 100_000, None)], [])
+
+
+def test_helper_off_reads_nothing(sessions):
+    check(sessions, backend=object())  # 거래내역을 읽으려 하면 AttributeError
+    assert saved(sessions) == ([("SKIPPED_OFF", None, None, None)], [])
+
+
+@pytest.mark.parametrize(
+    ("answer", "reason"), [("REJECTED", "이번 달은 어려워요"), ("EXPIRED", None)]
+)
+def test_answer_rejects_draft(sessions, helper_on, draft_id, answer, reason):
+    with sessions.begin() as session:
+        event = ChangeAnswered(
+            contractId=1, changeId=31, assistantDraftId=draft_id, answer=answer, reason=reason
+        )
+        record_answer(session, event)
+    with sessions() as session:
+        latest = read_latest(session, 7, FakeBackend(), TODAY)
+        assert latest["draft"]["status"] == "REJECTED"
+        rejection = latest["lastRejection"]
+        assert (rejection["contractId"], rejection["reason"]) == (1, reason)
+
+
+def test_answer_to_unknown_draft_fails(sessions):
+    event = ChangeAnswered(contractId=1, changeId=31, assistantDraftId=uuid4(), answer="EXPIRED")
+    with sessions.begin() as session, pytest.raises(LookupError):
+        record_answer(session, event)

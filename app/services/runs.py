@@ -1,0 +1,124 @@
+"""실행 기록(tb_asst_excn_t)의 시작 · 진행 · 끝. 커밋은 부르는 쪽이 한다."""
+
+import re
+from datetime import UTC, datetime, timedelta
+from uuid import UUID
+
+from langgraph.checkpoint.postgres import PostgresSaver
+from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+from app.core.errors import AppError
+from app.db.models import Draft, Run, RunContract
+from app.services.signals import add_signal
+
+RUN_SECONDS = 60
+# 직접 쓴 답에 섞인 계좌번호 · 전화번호 · 주민번호. LLM에 보내지도 저장하지도 않는다. 날짜는 8자리다
+LONG_NUMBER = re.compile(r"\d(?:-?\d){9,}")
+STEPS = [
+    "약속 읽기",
+    "남은 회차·변경 요청 횟수 보기",
+    "최근 3달 들어온 돈 보기",
+    "일정 다시 계산",
+    "요청안 정리",
+]
+
+
+def find_same_request(
+    session: Session, user_id: int, key: UUID, contract_ids: set[int]
+) -> Run | None:
+    """같은 Idempotency-Key로 이미 시작한 실행. 내용이 다르면 거절한다."""
+    run = session.scalar(select(Run).where(Run.user_id == user_id, Run.idempotency_key == key))
+    if run and (run.kind != "CREATE" or {c.contract_id for c in run.contracts} != contract_ids):
+        raise AppError("IDEMPOTENCY_KEY_REUSED")
+    return run
+
+
+def start_run(
+    session: Session, user_id: int, key: UUID, contract_ids: set[int], no_shortfall: bool
+) -> Run:
+    """실행 한 줄과 체크한 약속을 넣는다. 모자람이 없으면 LLM 없이 바로 끝난 실행이 된다."""
+    expire_runs(session, user_id)
+    run = Run(
+        user_id=user_id,
+        kind="CREATE",
+        idempotency_key=key,
+        status="SUCCEEDED" if no_shortfall else "RUNNING",
+        no_shortfall=no_shortfall,
+        ended_at=datetime.now(UTC) if no_shortfall else None,
+        steps=[{"name": name, "done": False} for name in STEPS],
+        contracts=[RunContract(contract_id=c) for c in sorted(contract_ids)],
+    )
+    try:
+        with session.begin_nested():
+            session.add(run)
+    except IntegrityError as e:
+        constraint = e.orig.diag.constraint_name
+        if constraint == "uq_asst_excn_mbr_sn_actvtn":
+            raise AppError("RUN_IN_PROGRESS") from e
+        if constraint == "uk_asst_excn_mbr_sn_idem_key":
+            # 같은 요청 둘이 거의 동시에 왔다. 먼저 들어간 쪽만 루프를 돌린다
+            raise AppError("REQUEST_IN_PROGRESS") from e
+        raise
+    return run
+
+
+def lock_running(session: Session, run_id: int) -> Run | None:
+    """아직 RUNNING인 실행을 잠근다. 그만두기나 시간 초과로 이미 끝났으면 None."""
+    return session.scalar(
+        select(Run).where(Run.id == run_id, Run.status == "RUNNING").with_for_update()
+    )
+
+
+def working_since(run: Run) -> datetime:
+    """60초를 재기 시작하는 때. 사용자가 답을 고르는 동안은 세지 않는다."""
+    return run.questions[-1].answered_at if run.questions else run.started_at
+
+
+def mask(value: str) -> str:
+    """계좌번호처럼 긴 번호는 저장하지도 LLM에 보내지도 않는다."""
+    return LONG_NUMBER.sub("***", value)
+
+
+def answer_question(run: Run, question_id: UUID, value: str, remember: bool) -> str:
+    """기다리던 질문에 답을 남기고 다시 RUNNING으로 바꾼다. 루프에 넘길 답을 돌려준다."""
+    if run.status != "NEEDS_USER" or run.questions[-1].question_id != question_id:
+        raise AppError("INVALID_STATE", status=run.status)
+    question = run.questions[-1]
+    question.answer = mask(value)
+    question.remember = remember
+    question.answered_at = datetime.now(UTC)
+    run.status = "RUNNING"
+    return question.answer
+
+
+def succeed(session: Session, run: Run, draft: Draft) -> None:
+    _end(session, run, "SUCCEEDED")
+    run.draft = draft
+    add_signal(session, run.user_id, "ASSISTANT_DRAFT_READY", run.run_id)
+
+
+def fail(session: Session, run: Run, error_code: str) -> None:
+    _end(session, run, "FAILED")
+    run.error_code = error_code
+    if error_code != "STOPPED_BY_USER":
+        add_signal(session, run.user_id, "ASSISTANT_DRAFT_FAILED", run.run_id)
+
+
+def _end(session: Session, run: Run, status: str) -> None:
+    """루프 상태에는 거래내역이 섞여 있어, 실행이 끝나면 같은 트랜잭션에서 지운다."""
+    run.status = status
+    run.ended_at = datetime.now(UTC)
+    connection = session.connection().connection.driver_connection
+    PostgresSaver(connection).delete_thread(str(run.run_id))
+
+
+def expire_runs(session: Session, user_id: int) -> None:
+    """60초가 지난 실행을 TIMEOUT으로 끝낸다. 서버가 죽어 남은 줄이 다음 실행을 막지 않게 한다."""
+    limit = datetime.now(UTC) - timedelta(seconds=RUN_SECONDS)
+    running = select(Run).where(Run.user_id == user_id, Run.status == "RUNNING").with_for_update()
+    for run in session.scalars(running):
+        if working_since(run) < limit:
+            fail(session, run, "TIMEOUT")
+    session.flush()

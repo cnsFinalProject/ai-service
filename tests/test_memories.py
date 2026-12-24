@@ -1,0 +1,136 @@
+"""「이 답 기억하기」 (API-AI-09~11과 다음 실행에서 쓰기)."""
+
+from datetime import UTC, date, datetime
+from uuid import uuid4
+
+import pytest
+from sqlalchemy import select
+
+from app.agent.tools.ask import UNKNOWN
+from app.db.models import Memory, Question
+from app.services.memories import Remembered
+from tests.test_agent_loop import finish
+from tests.test_answer import answer, ask, latest
+from tests.test_ask import ASK_INCOME, ASK_SHARE, replies, with_second_contract
+from tests.test_run_api import (  # noqa: F401 - 픽스처
+    BASE,
+    READ,
+    backend,
+    client,
+    error,
+    on,
+)
+from tests.test_run_api import run as press
+
+MEMORIES = f"{BASE}/memories"
+
+
+def save(sessions, user_id=7, lender_id=None, topic="NEXT_INCOME_DATE", value="3/5") -> str:
+    """2027-02-01에 기억한 답. 시험의 오늘은 2027-02-21이다."""
+    with sessions.begin() as session:
+        memory = Memory(
+            user_id=user_id,
+            lender_id=lender_id,
+            topic=topic,
+            question="다음 돈은 언제 들어와요?",
+            value=value,
+            updated_at=datetime(2027, 2, 1, tzinfo=UTC),
+        )
+        session.add(memory)
+        session.flush()
+        session.refresh(memory)
+        return str(memory.memory_id)
+
+
+def values(sessions) -> list[str]:
+    with sessions() as session:
+        return list(session.scalars(select(Memory.value)))
+
+
+@pytest.mark.parametrize(
+    ("value", "past"),
+    [
+        ("3/5", False),
+        ("2/21", False),
+        ("2월 20일", True),
+        ("1/5", False),  # 2/1에 기억했으면 내년 1/5이다
+        ("2/30", True),
+        ("월말쯤", False),
+    ],
+)
+def test_a_remembered_date_expires(value, past):
+    assert Remembered(value, date(2027, 2, 1)).is_past(date(2027, 2, 21)) is past
+
+
+def test_remembered_answer_is_saved_and_the_run_goes_on(on, sessions):  # noqa: F811
+    run_id, question_id = ask(on)
+    replies(*finish())
+    answer(on, run_id, question_id, remember=True)
+    assert latest(on)["run"]["status"] == "SUCCEEDED"
+
+    [memory] = on.get(MEMORIES).json()["memories"]
+    assert (memory["question"], memory["value"]) == ("다음 돈은 언제 들어와요?", "3/5")
+    assert memory["lenderName"] is None
+
+
+@pytest.mark.parametrize("body", [{"value": "3/5"}, {"value": UNKNOWN, "remember": True}])
+def test_answer_is_not_remembered(on, sessions, body):  # noqa: F811
+    run_id, question_id = ask(on)
+    replies(*finish())
+    answer(on, run_id, question_id, **body)
+    assert values(sessions) == []
+
+
+def test_new_answer_replaces_the_old_memory(on, sessions):  # noqa: F811
+    save(sessions, value="2/10")  # 지난 날짜라 다시 묻는다
+    run_id, question_id = ask(on)
+    replies(*finish())
+    answer(on, run_id, question_id, remember=True)
+    assert values(sessions) == ["3/5"]
+
+
+def test_memory_is_used_without_asking(on, sessions):  # noqa: F811
+    save(sessions)
+    replies(READ, ASK_INCOME, *finish())
+    press(on)
+    assert latest(on)["run"]["status"] == "SUCCEEDED"
+    with sessions() as session:
+        assert session.scalar(select(Question)) is None
+
+
+def test_memory_belongs_to_one_lender(on, backend, sessions):  # noqa: F811
+    with_second_contract(backend)
+    save(sessions, lender_id=21, topic="SHARE_DELAY", value="네")
+    replies(READ, ASK_SHARE)  # 계약 2의 빌려준 사람은 22다
+    press(on)
+    assert latest(on)["run"]["status"] == "NEEDS_USER"
+
+
+def test_list_change_and_delete(on, sessions):  # noqa: F811
+    memory_id = save(sessions, lender_id=21, topic="SHARE_DELAY", value="네")
+    assert on.get(MEMORIES).json()["memories"][0]["lenderName"] == "김*수"
+
+    changed = on.put(f"{MEMORIES}/{memory_id}", json={"value": " 110-1234-567890으로 "})
+    assert changed.status_code == 200
+    assert (changed.json()["memoryId"], changed.json()["value"]) == (memory_id, "***으로")
+    assert values(sessions) == ["***으로"]
+
+    assert on.delete(f"{MEMORIES}/{memory_id}").status_code == 204
+    assert values(sessions) == []
+
+
+def test_other_users_memory_is_not_found(on, sessions):  # noqa: F811
+    others = save(sessions, user_id=8)
+    assert on.get(MEMORIES).json() == {"memories": []}
+    for memory_id in (others, uuid4()):
+        url = f"{MEMORIES}/{memory_id}"
+        assert error(on.put(url, json={"value": "3/6"})) == (404, "MEMORY_NOT_FOUND")
+        assert error(on.delete(url)) == (404, "MEMORY_NOT_FOUND")
+    assert values(sessions) == ["3/5"]
+
+
+def test_turning_off_deletes_only_my_memories(on, sessions):  # noqa: F811
+    save(sessions)
+    save(sessions, user_id=8, value="4/1")
+    on.put(f"{BASE}/settings", json={"enabled": False})
+    assert values(sessions) == ["4/1"]

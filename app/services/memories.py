@@ -1,0 +1,94 @@
+"""「이 답 기억하기」로 남긴 답(tb_asst_mmry_m). 커밋은 부르는 쪽이 한다."""
+
+import re
+from dataclasses import dataclass
+from datetime import date
+from uuid import UUID
+from zoneinfo import ZoneInfo
+
+from sqlalchemy import func, select
+from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.orm import Session
+
+from app.clients.fake import FakeBackend
+from app.core.errors import AppError
+from app.db.models import Memory, Question
+
+MONTH_DAY = re.compile(r"(\d{1,2})\s*[/월]\s*(\d{1,2})")
+
+
+@dataclass(frozen=True)
+class Remembered:
+    value: str
+    since: date
+
+    def is_past(self, today: date) -> bool:
+        """「3/5」처럼 날짜를 기억한 답인데 그날이 지났는지. 기억한 날 뒤로 처음 오는 그 날짜로 본다."""
+        # shortcut: 「3/5」·「3월 5일」만 알아본다, 다른 모양이 쌓이면 답을 날짜로 받는다
+        found = MONTH_DAY.search(self.value)
+        if not found:
+            return False
+        month, day = map(int, found.groups())
+        year = self.since.year + ((month, day) < (self.since.month, self.since.day))
+        try:
+            return date(year, month, day) < today
+        except ValueError:  # 2/30처럼 없는 날짜
+            return True
+
+
+def load_memories(session: Session, user_id: int) -> dict[tuple[int | None, str], Remembered]:
+    """실행에 넘길 기억. (빌려준 사람, 질문 종류)로 찾는다."""
+    return {
+        (m.lender_id, m.topic): Remembered(
+            m.value, m.updated_at.astimezone(ZoneInfo("Asia/Seoul")).date()
+        )
+        for m in session.scalars(select(Memory).where(Memory.user_id == user_id))
+    }
+
+
+def remember_answer(session: Session, user_id: int, question: Question) -> None:
+    """같은 사람 · 같은 질문의 기억이 있으면 답만 바꾼다."""
+    session.execute(
+        insert(Memory)
+        .values(
+            user_id=user_id,
+            lender_id=question.lender_id,
+            topic=question.topic,
+            question=question.text,
+            value=question.answer,
+            first_question_id=question.id,
+        )
+        .on_conflict_do_update(
+            constraint="uk_asst_mmry_mbr_crdtr_tpc",
+            set_={
+                Memory.question: question.text,
+                Memory.value: question.answer,
+                Memory.updated_at: func.now(),
+                Memory.updated_by: f"MBR:{user_id}",
+            },
+        )
+    )
+
+
+def list_memories(session: Session, user_id: int, backend: FakeBackend) -> list[dict]:
+    names = {c["lenderId"]: c["lenderName"] for c in backend.borrowed_contracts(user_id)}
+    mine = select(Memory).where(Memory.user_id == user_id).order_by(Memory.lender_id, Memory.topic)
+    return [
+        {
+            "memoryId": m.memory_id,
+            "lenderName": names.get(m.lender_id),
+            "question": m.question,
+            "value": m.value,
+            "updatedAt": m.updated_at,
+        }
+        for m in session.scalars(mine)
+    ]
+
+
+def get_memory(session: Session, user_id: int, memory_id: UUID) -> Memory:
+    memory = session.scalar(
+        select(Memory).where(Memory.memory_id == memory_id, Memory.user_id == user_id)
+    )
+    if memory is None:
+        raise AppError("MEMORY_NOT_FOUND")
+    return memory
