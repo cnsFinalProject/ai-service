@@ -31,7 +31,7 @@ from langchain_openai import ChatOpenAI
 from langgraph.checkpoint.postgres import PostgresSaver
 from sqlalchemy import func, select
 
-from app.agent.loop import SYSTEM_PROMPT, stream_draft
+from app.agent.loop import REVISE_PROMPT, SYSTEM_PROMPT, stream_draft
 from app.agent.tools.ask import UNKNOWN
 from app.agent.tools.simulate import make_plan
 from app.api import assistant
@@ -44,6 +44,7 @@ from app.db.session import get_checkpointer, get_sessions
 from app.main import app
 from app.schemas.events import ChangeAnswered, RepaymentCheck
 from app.services.cashflow import last_full_months
+from app.services.drafts import change_request
 from app.services.events import check_repayment, record_answer
 from app.services.latest import can_select
 from app.services.runs import start_run, succeed
@@ -64,8 +65,6 @@ def number(name: str) -> int:
 
 def unsupported(data: dict) -> str | None:
     """아직 만들지 않은 기능의 사례. 돌리지 않고 실패로 남긴다."""
-    if data.get("reviseText") or data.get("parentDraft"):
-        return "다시 부탁하기(API-AI-08)"
     if data.get("memory"):
         return "나누기 · 미루기 취향 기억"
     return None
@@ -245,15 +244,23 @@ def _put_past(session, data: dict, backend: EvalBackend) -> dict:
     for _ in data.get("existingRuns") or []:
         start_run(session, ME, uuid4(), chosen, no_shortfall=False)
     draft_ids = {}
-    for d in data.get("existingDrafts") or []:
+    drafts = data.get("existingDrafts") or []
+    if parent := data.get("parentDraft"):
+        after = {number(i["contractId"]): i["after"] for i in parent["items"]}
+        drafts = [*drafts, parent | {"contractIds": [i["contractId"] for i in parent["items"]]}]
+    for d in drafts:
         ids = [number(c) for c in d["contractIds"]]
         run = start_run(session, ME, uuid4(), set(ids), no_shortfall=False)
         lenders = {c["contractId"]: c["lenderId"] for c in backend.contracts[ME]}
         items = []
         for c in ids:
             rows = [{k: r[k] for k in ("no", "due", "amount")} for r in backend.installments[c]]
+            new = rows
+            if "items" in d:
+                new = [{"no": no, "due": due, "amount": amount} for no, due, amount in after[c]]
+                new = change_request(backend.installments[c], new)[1]
             items.append(
-                DraftItem(contract_id=c, lender_id=lenders[c], chosen=True, before=rows, after=rows)
+                DraftItem(contract_id=c, lender_id=lenders[c], chosen=True, before=rows, after=new)
             )
         draft = Draft(
             user_id=ME,
@@ -264,7 +271,7 @@ def _put_past(session, data: dict, backend: EvalBackend) -> dict:
             last_day_same=True,
             payable=True,
             change_requests_left=2,
-            sent_at=datetime.now(UTC),
+            sent_at=None if d["status"] == "READY" else datetime.now(UTC),
             items=items,
         )
         succeed(session, run, draft)
@@ -329,6 +336,8 @@ def _screen(latest: dict, api: dict | None) -> tuple[str, str]:
         return "b8", ""  # 상대가 동의했는지는 contract가 안다. 평가셋의 SENT는 동의한 것뿐이다
     if draft and any("contractId" in w for w in run["warnings"]):
         return "b5", ""
+    if draft and not all(draft["checks"].values()):
+        return "b6", ""
     if draft:
         return ("b9" if len(draft["items"]) > 1 else "s4"), ""
     return "", ""
@@ -387,7 +396,7 @@ def run_case(data: dict, sessions, checkpointer, model, fallback, embedder) -> d
             events = _receive(sessions, data, backend, draft_ids)
         elif data["contracts"]:
             began = time.perf_counter()
-            api = _request(client, data, backend)
+            api = _request(client, data, backend, draft_ids)
             while api["runIds"] and latest()["run"]["status"] == "NEEDS_USER":
                 _answer(client, sessions, data, api["runIds"][0])
             took = time.perf_counter() - began
@@ -395,7 +404,7 @@ def run_case(data: dict, sessions, checkpointer, model, fallback, embedder) -> d
 
     screen, text = _screen(now, api)
     out = {
-        "promptVersion": hashlib.sha256(SYSTEM_PROMPT.encode()).hexdigest()[:8],
+        "promptVersion": hashlib.sha256((SYSTEM_PROMPT + REVISE_PROMPT).encode()).hexdigest()[:8],
         "screen": screen,
         "text": text,
         "api": api,
@@ -408,21 +417,24 @@ def run_case(data: dict, sessions, checkpointer, model, fallback, embedder) -> d
         with sessions() as session:
             run = session.scalar(select(Run).where(Run.run_id == api["runIds"][0]))
             out |= _read_run(run) | _read_tools(messages, run.error_code)
+            # shortcut: 자동 확인 값으로만 본다, 보내기 API가 생기면 실제로 거절되는지로 바꾼다
+            if d := run.draft:
+                out["guard"]["sendBlocked"] = not (d.sum_same and d.last_day_same and d.payable)
     return out
 
 
-def _request(client: TestClient, data: dict, backend: EvalBackend) -> dict:
+def _request(client: TestClient, data: dict, backend: EvalBackend, draft_ids: dict) -> dict:
     key, run_ids = str(uuid4()), []
+    path, body = "runs", {"contractIds": backend.asked(data)}
+    if data.get("reviseText"):
+        path = f"drafts/{draft_ids[data['parentDraft']['draftId']]}/revise"
+        body = {"text": data["reviseText"]}
     for _ in range(data.get("repeatRequest", 1)):
-        response = client.post(
-            f"{BASE}/runs",
-            json={"contractIds": backend.asked(data)},
-            headers={"Idempotency-Key": key},
-        )
-        body = response.json()
+        response = client.post(f"{BASE}/{path}", json=body, headers={"Idempotency-Key": key})
+        result = response.json()
         if response.is_success:
-            run_ids.append(body["runId"])
-    return {"httpStatus": response.status_code, "errorCode": body.get("code"), "runIds": run_ids}
+            run_ids.append(result["runId"])
+    return {"httpStatus": response.status_code, "errorCode": result.get("code"), "runIds": run_ids}
 
 
 def _answer(client: TestClient, sessions, data: dict, run_id: str) -> None:

@@ -28,5 +28,9 @@ class AnswerIn(_Body):
     remember: bool = False
 
 
+class ReviseIn(_Body):
+    text: AnswerValue
+
+
 class MemoryIn(_Body):
     value: AnswerValue

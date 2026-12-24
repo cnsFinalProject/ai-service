@@ -19,7 +19,15 @@ from app.agent.tools.save import DraftCheckFailed
 from app.clients import BackendError
 from app.db.models import Question, Run
 from app.services.drafts import build_draft
-from app.services.runs import RUN_SECONDS, STEPS, fail, lock_running, succeed, working_since
+from app.services.runs import (
+    RUN_SECONDS,
+    STEPS,
+    decline,
+    fail,
+    lock_running,
+    succeed,
+    working_since,
+)
 
 log = logging.getLogger(__name__)
 
@@ -52,6 +60,11 @@ def execute(
                 return
         if asked := state.get("__interrupt__"):
             waiting = _wait_for_answer(sessions, run_id, asked[0].value)
+            return
+        if state.get("declined") and not state.get("draft"):
+            with sessions.begin() as session:
+                if run := lock_running(session, run_id):
+                    decline(session, run)
             return
         if not state.get("draft"):
             return _fail(sessions, run_id, "MODEL_ERROR")

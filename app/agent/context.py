@@ -20,3 +20,5 @@ class AgentContext:
     # 과거 거절 사유를 찾을 때만 쓴다
     sessions: sessionmaker[Session] | None = None
     embedder: Embeddings | None = None
+    # 만든 요청안을 사용자가 부탁한 대로 고치는 실행인지
+    revising: bool = False

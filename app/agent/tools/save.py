@@ -36,9 +36,17 @@ def save_draft(
 
     # 계산한 뒤 송금이나 날짜가 바뀌었을 수 있어, 저장 직전 값으로 다시 확인한다
     plan, reasons = make_plan(runtime.context, after)
+    revising = runtime.context.revising
     if not reasons:
-        reasons = [f"{name}가 false다" for name, passed in plan["checks"].items() if not passed]
-    if not reasons:
+        # 부탁받은 안은 마지막 날 · 낼 수 있음이 안 맞아도 그대로 보여 주고 보내기만 막는다.
+        # 합계가 달라지면 감액이라 부탁받아도 저장하지 않는다
+        reasons = [
+            f"{name}가 false다"
+            for name, passed in plan["checks"].items()
+            if not passed and (name == "sumSame" or not revising)
+        ]
+    # 마지막 날이 달라지면 contract가 거절할 것이 뻔하고, 어차피 보낼 수 없는 안이라 묻지 않는다
+    if not reasons and plan["checks"]["lastDaySame"]:
         backend = runtime.context.backend
         reasons = [
             f"약속 {s['contractId']}: {error}"

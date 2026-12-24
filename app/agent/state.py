@@ -11,3 +11,5 @@ class AssistantState(AgentState):
     plans: NotRequired[Annotated[dict[str, dict], operator.or_]]
     # save_draft가 저장한 요청안. 한 번에 두 번 저장하면 먼저 것만 남긴다
     draft: NotRequired[Annotated[dict | None, lambda old, new: old or new]]
+    # decline_request가 부탁을 거절했는지
+    declined: NotRequired[Annotated[bool, operator.or_]]

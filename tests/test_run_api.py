@@ -10,11 +10,11 @@ from sqlalchemy import func, select, text
 from app.api.assistant import get_backend, get_embedder, get_model
 from app.clients import BackendError
 from app.clients.fake import FakeBackend
-from app.db.models import OutboxEvent, Run, Setting
+from app.db.models import Draft, OutboxEvent, Run, Setting
 from app.db.session import get_checkpointer, get_sessions
 from app.main import app
 from app.services.latest import split_shortfall
-from tests.test_agent_loop import FakeModel, calls, finish
+from tests.test_agent_loop import POSTPONE_LATE, TEXT, FakeModel, calls, finish, save, schedule
 from tests.test_runs import start
 
 BASE = "/api/v1/assistant"
@@ -143,6 +143,94 @@ def test_stop(on, sessions):
     assert on.get(f"{BASE}/runs/latest").json()["run"]["errorCode"] == "STOPPED_BY_USER"
     with sessions() as session:
         assert session.scalar(select(func.count(OutboxEvent.id))) == 0
+
+
+def test_discard(on):
+    run(on)
+    draft_id = on.get(f"{BASE}/runs/latest").json()["draft"]["draftId"]
+    path = f"{BASE}/drafts/{draft_id}/discard"
+    assert error(on.post(path, headers={"X-User-Id": "8"})) == (404, "DRAFT_NOT_FOUND")
+    assert on.post(path).json() == {"status": "DISCARDED"}
+    again = on.post(path)
+    assert error(again) == (409, "INVALID_STATE")
+    assert again.json()["details"] == {"status": "DISCARDED"}
+    assert on.get(f"{BASE}/runs/latest").json()["draft"]["status"] == "DISCARDED"
+
+
+def drafts(sessions) -> list[tuple[str, bool, bool, bool]]:
+    with sessions() as session:
+        found = session.scalars(select(Draft).order_by(Draft.id))
+        return [(d.status, d.sum_same, d.last_day_same, d.payable) for d in found]
+
+
+def revise(client, *replies, text="더 미뤄 줘", key=None, draft_id=None):
+    """요청안이 없으면 하나 만들고 다시 부탁한다. replies는 다시 부탁한 실행에서 LLM이 할 답."""
+    if draft_id is None:
+        run(client)
+        draft_id = client.get(f"{BASE}/runs/latest").json()["draft"]["draftId"]
+    app.dependency_overrides[get_model] = lambda: FakeModel(messages=iter([READ, *replies]))
+    headers = {"Idempotency-Key": str(key or uuid4())}
+    path = f"{BASE}/drafts/{draft_id}/revise"
+    return client.post(path, json={"text": text}, headers=headers), draft_id
+
+
+def test_revise_replaces_the_draft(on, sessions):
+    key, text = uuid4(), "3월 5일로 나눠 줘 123456789012"
+    started, base = revise(on, *finish(), text=text, key=key)
+    assert (started.status_code, started.json()["status"]) == (202, "RUNNING")
+    view = on.get(f"{BASE}/runs/latest").json()
+    assert (view["run"]["status"], view["draft"]["status"]) == ("SUCCEEDED", "READY")
+    assert view["draft"]["draftId"] != base
+    assert [d[0] for d in drafts(sessions)] == ["DISCARDED", "READY"]
+    with sessions() as session:
+        saved = session.scalar(select(Run).order_by(Run.id.desc()).limit(1))
+        assert (saved.kind, saved.revise_text) == ("REVISE", "3월 5일로 나눠 줘 ***")
+
+    # 이전 요청안은 이미 버려졌지만 같은 요청의 재시도는 첫 결과를 받는다
+    again, _ = revise(on, text=text, key=key, draft_id=base)
+    assert again.json() == {"runId": started.json()["runId"], "status": "SUCCEEDED"}
+    other, _ = revise(on, text="다른 부탁", key=key, draft_id=base)
+    assert error(other) == (422, "IDEMPOTENCY_KEY_REUSED")
+    late, _ = revise(on, draft_id=base)
+    assert error(late) == (409, "INVALID_STATE")
+    assert late.json()["details"] == {"status": "DISCARDED"}
+
+
+def test_revise_saves_a_later_last_day(on, sessions):
+    late = calls(POSTPONE_LATE)
+    revise(on, late, save(late))
+    assert drafts(sessions)[0][0] == "DISCARDED"
+    assert drafts(sessions)[1][:3] == ("READY", True, False)
+    checks = on.get(f"{BASE}/runs/latest").json()["draft"]["checks"]
+    assert (checks["totalSame"], checks["lastDateSame"]) == (True, False)
+
+
+def test_revise_never_changes_the_total(on, sessions):
+    less = calls(schedule((2, "2027-03-05", 50000), (3, "2027-03-31", 100000)))
+    tries = [save(less, {**TEXT, "message": f"부탁 {n}"}) for n in range(3)]
+    revise(on, less, *tries)
+    run_view = on.get(f"{BASE}/runs/latest").json()["run"]
+    assert (run_view["status"], run_view["errorCode"]) == ("FAILED", "CHECK_FAILED")
+    assert [d[0] for d in drafts(sessions)] == ["READY"]  # 고치다 실패하면 이전 것이 남는다
+
+
+def test_revise_declines_a_reduction(on, sessions):
+    _, base = revise(on, calls(("decline_request", {})), text="총액을 줄여 줘")
+    view = on.get(f"{BASE}/runs/latest").json()
+    assert (view["run"]["status"], view["run"]["errorCode"]) == ("SUCCEEDED", None)
+    assert view["run"]["warnings"] == [{"code": "REVISE_DECLINED"}]
+    assert (view["draft"]["draftId"], view["draft"]["status"]) == (base, "READY")
+    with sessions() as session:
+        assert session.scalar(select(func.count(OutboxEvent.id))) == 1  # 첫 요청안 것만
+
+
+def test_revise_refuses(on, backend, sessions):
+    _, base = revise(on, *finish(), text="가" * 201)
+    refused, _ = revise(on, text="가" * 201, draft_id=base)
+    assert error(refused) == (400, "VALIDATION_FAILED")
+    assert error(revise(on, draft_id=uuid4())[0]) == (404, "DRAFT_NOT_FOUND")
+    start(sessions)
+    assert error(revise(on, draft_id=base)[0]) == (409, "RUN_IN_PROGRESS")
 
 
 def test_settings(client, backend, sessions):
