@@ -3,7 +3,7 @@
 from datetime import UTC, date, datetime
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
@@ -13,6 +13,8 @@ from app.schemas.events import ChangeAnswered, RepaymentCheck
 from app.services.cashflow import check_due_date
 from app.services.settings import get_setting
 from app.services.signals import add_signal
+
+ALERT_DAYS = (7, 5, 3, 1)  # 갚는 날까지 남은 날
 
 
 def is_new(session: Session, event_id: UUID) -> bool:
@@ -25,13 +27,17 @@ def is_new(session: Session, event_id: UUID) -> bool:
 def check_repayment(
     session: Session, event: RepaymentCheck, backend: FakeBackend, today: date
 ) -> None:
-    """그날 돈이 모자라는지 계산하고, 모자라면 한 번만 알린다."""
-    same_day = select(ShortfallCheck.id).where(
-        ShortfallCheck.user_id == event.userId, ShortfallCheck.due_date == event.dueDate
-    )
-    if session.scalar(same_day):
-        return  # 같은 날 갚는 다른 약속의 이벤트가 이미 모두 합쳐 계산했다
-    check = {"user_id": event.userId, "due_date": event.dueDate, "result": "SKIPPED_OFF"}
+    """갚는 날 7 · 5 · 3 · 1일 전에 돈이 모자라는지 계산하고, 모자라면 그날 한 번 알린다."""
+    days_left = (event.dueDate - today).days
+    if days_left not in ALERT_DAYS:
+        return  # 늦게 도착한 이벤트로 엉뚱한 날에 알리지 않는다
+    check = {
+        "result": "SKIPPED_OFF",
+        "needed": None,
+        "expected_balance": None,
+        "lacking": None,
+        "notified_at": None,
+    }
     due = event.dueDate.isoformat()
     if get_setting(session, event.userId)["enabled"]:  # 꺼져 있으면 거래내역을 읽지 않는다
         needed, balance = check_due_date(backend, event.userId, due, today)
@@ -43,10 +49,21 @@ def check_repayment(
             "lacking": needed - balance if short else None,
             "notified_at": datetime.now(UTC) if short else None,
         }
-    row = insert(ShortfallCheck).values(check).on_conflict_do_nothing()
-    saved = session.scalar(row.returning(ShortfallCheck.id))
-    if saved and check["result"] == "SHORT":
-        add_signal(session, event.userId, "ASSISTANT_SHORTFALL", due=due)
+    session.execute(
+        insert(ShortfallCheck)
+        .values(user_id=event.userId, due_date=event.dueDate, **check)
+        .on_conflict_do_update(
+            constraint="uk_asst_lack_idnty_mbr_sn_dudt_ymd",
+            set_={
+                **{getattr(ShortfallCheck, name): value for name, value in check.items()},
+                ShortfallCheck.updated_at: func.now(),
+                ShortfallCheck.updated_by: "SVC:ai-service",
+            },
+        )
+    )
+    if check["result"] == "SHORT":
+        # 같은 날 갚는 약속이 여럿이라 이벤트가 또 와도 eventId가 같아 한 번만 나간다
+        add_signal(session, event.userId, "ASSISTANT_SHORTFALL", due=due, seq=days_left)
 
 
 def record_answer(session: Session, event: ChangeAnswered) -> None:
