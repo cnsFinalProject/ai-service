@@ -1,8 +1,10 @@
 """평가셋(ai_eval)의 사례를 실제 도우미에 넣고 돌려, 검사기가 읽을 결과 파일을 만든다.
 
-    python -m tests.eval_runner <ai_eval 폴더> --split dev --out out.jsonl [--judge-model 이름]
+    python -m tests.eval_runner <ai_eval 폴더> --split dev --out out.jsonl
+        [--ids dev-001 dev-014] [--jobs 4] [--judge-model 이름]
 
-TEST_DATABASE_URL의 DB를 사례마다 비운다. 코드 검사는 ai_eval의 validate_eval.py가 하고,
+TEST_DATABASE_URL의 DB를 --jobs 수만큼 복사해 돌리고 지운다. 그래서 DB를 만들 권한이 있어야 하고,
+그 DB에 다른 접속이 없어야 한다. 코드 검사는 ai_eval의 validate_eval.py가 하고,
 LLM 심판은 그 검사를 통과한 요청안만 본다.
 """
 
@@ -14,8 +16,10 @@ import math
 import os
 import re
 import time
+from concurrent.futures import ProcessPoolExecutor
 from contextlib import ExitStack, contextmanager, nullcontext
 from datetime import UTC, date, datetime
+from multiprocessing import get_context
 from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock, patch
@@ -29,7 +33,7 @@ from langchain_core.messages import AIMessage, ToolMessage
 from langchain_core.outputs import ChatGeneration, ChatResult
 from langchain_openai import ChatOpenAI
 from langgraph.checkpoint.postgres import PostgresSaver
-from sqlalchemy import func, select
+from sqlalchemy import create_engine, func, make_url, select, text
 
 from app.agent.loop import REVISE_PROMPT, SYSTEM_PROMPT, stream_draft
 from app.agent.tools.ask import UNKNOWN
@@ -556,52 +560,118 @@ def _judge_model(name: str) -> BaseChatModel:
     return ChatOpenAI(model=name, api_key=settings.openai_api_key, timeout=60)
 
 
+def pick_cases(root: Path, split: str, ids: list[str] | None) -> list[dict]:
+    """파일에 적힌 순서대로. 없는 번호를 빼고 돌리면 다 돌린 것으로 보이므로 멈춘다."""
+    lines = (root / f"{split}.jsonl").read_text(encoding="utf-8").splitlines()
+    cases = [json.loads(line) for line in lines if line.strip()]
+    if ids is None:
+        return cases
+    if unknown := set(ids) - {case["id"] for case in cases}:
+        raise SystemExit(f"{split}에 없는 사례: {', '.join(sorted(unknown))}")
+    return [case for case in cases if case["id"] in ids]
+
+
+@contextmanager
+def copied_databases(url: str, count: int):
+    """시험용 DB를 count개로 복사해 주소를 돌려주고, 끝나면 지운다."""
+    base = make_url(url)
+    assert base.database.endswith("_test"), "이름이 _test로 끝나는 DB만 쓴다"
+    engine = create_engine(base.set(database="postgres"), isolation_level="AUTOCOMMIT")
+    names = []
+    try:
+        with engine.connect() as connection:
+            for no in range(1, count + 1):
+                name = f"eval{no}_{base.database}"
+                # 지난 실행이 중간에 꺼졌으면 남아 있다. 다른 실행이 쓰는 중이면 여기서 멈춘다
+                connection.execute(text(f'DROP DATABASE IF EXISTS "{name}"'))
+                connection.execute(text(f'CREATE DATABASE "{name}" TEMPLATE "{base.database}"'))
+                names.append(name)
+        yield [base.set(database=n).render_as_string(hide_password=False) for n in names]
+    finally:
+        with engine.connect() as connection:
+            for name in names:
+                connection.execute(text(f'DROP DATABASE "{name}"'))
+        engine.dispose()
+
+
+# 프로세스마다 하나씩 갖는 것. 사례가 앱의 함수와 설정을 바꿔 끼우므로 스레드로는 나눌 수 없다
+_worker: dict[str, Any] = {}
+
+
+def _start_worker(urls, root: Path, judge_name: str | None) -> None:
+    checker = _load_checker(root)
+    rubric = (root / "rubric.md").read_text(encoding="utf-8")
+    _worker.update(
+        url=urls.get(),
+        checker=checker,
+        fixtures=checker.load_fixtures(root),
+        prompt=re.search(r"심판 프롬프트.*?```\w*\n(.*?)```", rubric, re.DOTALL).group(1),
+        judge_model=_judge_model(judge_name) if judge_name else None,
+        models=(assistant.get_model(), assistant.get_fallback_model(), assistant.get_embedder()),
+    )
+
+
+def _run_one(case: dict) -> dict:
+    checker, url, judge_model = _worker["checker"], _worker["url"], _worker["judge_model"]
+    data, row = checker.build_input(case, _worker["fixtures"]), {"caseId": case["id"]}
+    if missing := unsupported(data):
+        return row | {"unsupported": missing}
+    tracing = captured_trace() if "trace" in case["expect"] else nullcontext()
+    try:
+        if "trace" not in case["expect"]:
+            start_tracing(get_settings().langsmith_api_key, PROJECT)
+        with (
+            clean_database(url) as sessions,
+            PostgresSaver.from_conn_string(url.replace("+psycopg", "", 1)) as saver,
+            tracing as bodies,
+        ):
+            row |= run_case(data, sessions, saver, *_worker["models"])
+        row["trace"] = "\n".join(bodies or [])
+        items = row.get("draft", {}).get("items")
+        passed = all(checker.grade(case, data, row)[0].values())
+        if judge_model and case["layer"] == "agent" and items and passed:
+            month = checker.first_short_month(data)
+            row["judge"] = judge(judge_model, _worker["prompt"], month, items)
+    except Exception as e:  # noqa: BLE001 - 한 사례가 깨져도 나머지는 돌린다
+        row["error"] = repr(e)
+    return row
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="평가셋을 도우미에 넣고 돌린다")
     parser.add_argument("root", type=Path, help="ai_eval 폴더")
     parser.add_argument("--split", choices=["dev", "val", "test"], required=True)
     parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--ids", nargs="+", help="돌릴 사례 번호. 없으면 전체")
+    parser.add_argument("--jobs", type=int, default=4, help="동시에 돌릴 사례 수")
     parser.add_argument("--judge-model", help="없으면 코드 검사에 쓸 결과만 만든다")
     args = parser.parse_args()
 
-    checker, url = _load_checker(args.root), os.environ["TEST_DATABASE_URL"]
-    fixtures = checker.load_fixtures(args.root)
-    rubric = (args.root / "rubric.md").read_text(encoding="utf-8")
-    prompt = re.search(r"심판 프롬프트.*?```\w*\n(.*?)```", rubric, re.DOTALL).group(1)
-    judge_model = _judge_model(args.judge_model) if args.judge_model else None
-    models = assistant.get_model(), assistant.get_fallback_model(), assistant.get_embedder()
-
-    lines = (args.root / f"{args.split}.jsonl").read_text(encoding="utf-8").splitlines()
-    with args.out.open("w", encoding="utf-8") as file:
-        for case in (json.loads(line) for line in lines if line.strip()):
-            data, row = checker.build_input(case, fixtures), {"caseId": case["id"]}
-            tracing = captured_trace() if "trace" in case["expect"] else nullcontext()
-            if missing := unsupported(data):
-                row["unsupported"] = missing
-            else:
-                try:
-                    if "trace" not in case["expect"]:
-                        start_tracing(get_settings().langsmith_api_key, PROJECT)
-                    with (
-                        clean_database(url) as sessions,
-                        PostgresSaver.from_conn_string(url.replace("+psycopg", "", 1)) as saver,
-                        tracing as bodies,
-                    ):
-                        row |= run_case(data, sessions, saver, *models)
-                    row["trace"] = "\n".join(bodies or [])
-                    items = row.get("draft", {}).get("items")
-                    passed = all(checker.grade(case, data, row)[0].values())
-                    if judge_model and case["layer"] == "agent" and items and passed:
-                        month = checker.first_short_month(data)
-                        row["judge"] = judge(judge_model, prompt, month, items)
-                except Exception as e:  # noqa: BLE001 - 한 사례가 깨져도 나머지는 돌린다
-                    row["error"] = repr(e)
-            file.write(json.dumps(row, ensure_ascii=False) + "\n")
-            file.flush()
-            print(
-                case["id"],
-                row.get("unsupported") or row.get("error") or row["screen"] or row["api"],
-            )
+    # 키나 모델 이름이 틀렸으면 프로세스를 띄우기 전에 여기서 멈춘다
+    assistant.get_model()
+    if args.judge_model:
+        _judge_model(args.judge_model)
+    cases = pick_cases(args.root, args.split, args.ids)
+    jobs, spawn = min(args.jobs, len(cases)), get_context("spawn")
+    with copied_databases(os.environ["TEST_DATABASE_URL"], jobs) as copies:
+        urls = spawn.Queue()
+        for copy in copies:
+            urls.put(copy)
+        with (
+            args.out.open("w", encoding="utf-8") as file,
+            ProcessPoolExecutor(
+                jobs, spawn, _start_worker, (urls, args.root, args.judge_model)
+            ) as pool,
+        ):
+            for row in pool.map(_run_one, cases):
+                file.write(json.dumps(row, ensure_ascii=False) + "\n")
+                file.flush()
+                print(
+                    row["caseId"],
+                    row.get("unsupported") or row.get("error") or row["screen"] or row["api"],
+                    # 한도 초과(429)로 예비 모델이 답했으면 고른 모델의 점수가 아니다
+                    "(예비 모델)" if row.get("fallbackUsed") else "",
+                )
     print(f"채점: python -I validate_eval.py . --grade {args.out.resolve()} --csv results.csv")
 
 
