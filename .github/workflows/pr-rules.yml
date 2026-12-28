@@ -1,0 +1,9 @@
+name: pr-rules
+
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened]
+
+jobs:
+  check:
+    uses: cnsFinalProject/infrastructure/.github/workflows/reusable-pr-rules.yml@develop
