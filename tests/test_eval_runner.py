@@ -1,10 +1,12 @@
 import json
 import os
+from contextlib import nullcontext
 from unittest.mock import patch
 
 import pytest
-from sqlalchemy import create_engine, text
+from sqlalchemy import create_engine, make_url, text
 
+from tests import eval_runner
 from tests.conftest import clean_database
 from tests.eval_runner import copied_databases, judge, pick_cases, run_case, unsupported
 from tests.test_agent_loop import calls, save, schedule
@@ -157,12 +159,40 @@ def test_copies_the_database_and_drops_the_copies():
         for copy in copies:
             with clean_database(copy) as sessions, sessions() as session:
                 assert session.scalar(text("SELECT count(*) FROM tb_asst_excn_t")) == 0
+    names = [make_url(copy).database for copy in copies]
     engine = create_engine(url)
     with engine.connect() as connection:
-        left = connection.scalar(
-            text(
-                "SELECT count(*) FROM pg_database WHERE datname LIKE 'eval%' || current_database()"
-            )
-        )
+        left = connection.scalars(
+            text("SELECT datname FROM pg_database WHERE datname = ANY(:names)"), {"names": names}
+        ).all()
     engine.dispose()
-    assert left == 0
+    assert left == []
+
+
+def test_second_run_on_the_same_database_stops():
+    url = os.getenv("TEST_DATABASE_URL")
+    if not url:
+        pytest.skip("TEST_DATABASE_URL이 없다")
+    with copied_databases(url, 1) as copies:
+        with pytest.raises(SystemExit), copied_databases(url, 1):
+            pass
+        with clean_database(copies[0]) as sessions, sessions() as session:
+            assert session.scalar(text("SELECT count(*) FROM tb_asst_excn_t")) == 0
+
+
+@pytest.mark.parametrize("wrong", ["no_checker", "no_jobs"])
+def test_wrong_start_keeps_the_last_result(tmp_path, monkeypatch, wrong):
+    out = tmp_path / "out.jsonl"
+    out.write_text("지난 결과", encoding="utf-8")
+    (tmp_path / "dev.jsonl").write_text('{"id": "dev-001"}\n', encoding="utf-8")
+    jobs = "0" if wrong == "no_jobs" else "1"
+    argv = ["eval_runner", str(tmp_path), "--split", "dev", "--out", str(out), "--jobs", jobs]
+    monkeypatch.setattr("sys.argv", argv)
+    monkeypatch.setenv("TEST_DATABASE_URL", "안 쓰임")
+    monkeypatch.setattr(eval_runner.assistant, "get_model", lambda: None)
+    monkeypatch.setattr(eval_runner, "copied_databases", lambda url, count: nullcontext([]))
+    if wrong == "no_jobs":
+        monkeypatch.setattr(eval_runner, "_load", lambda root, judge_name: {}, raising=False)
+    with pytest.raises((FileNotFoundError, ValueError)):
+        eval_runner.main()
+    assert out.read_text(encoding="utf-8") == "지난 결과"
