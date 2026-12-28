@@ -10,11 +10,11 @@ from app.clients import try_read
 from app.clients.fake import FakeBackend
 from app.db.models import Draft, Question, Run
 from app.services.cashflow import (
-    first_shortfall,
     incomes,
     read_cashflow,
     read_dues,
     read_transactions,
+    short_contracts,
 )
 from app.services.runs import expire_runs
 from app.services.settings import get_setting
@@ -130,8 +130,7 @@ def _contracts(user_id: int, backend: FakeBackend, today: date) -> list[dict]:
     # 못 읽은 값이 있어도 화면은 읽은 것만으로 그린다
     dues, _ = read_dues(backend, user_id)
     cashflow = try_read(None, read_cashflow, backend, user_id, today)
-    shortfall = first_shortfall(cashflow, dues, today) if cashflow else None
-    lacking = split_shortfall(shortfall, dues, today) if shortfall else {}
+    lacking = short_contracts(cashflow, dues, today) if cashflow else {}
     view = []
     for contract in contracts:
         contract_id = contract["contractId"]
@@ -146,23 +145,6 @@ def _contracts(user_id: int, backend: FakeBackend, today: date) -> list[dict]:
             }
         )
     return view
-
-
-def split_shortfall(
-    shortfall: dict, dues: list[tuple[str, int, int]], today: date
-) -> dict[int, dict]:
-    """모자란 돈을 약속별로 나눈다. 갚는 날이 빠른 회차부터 낸다고 보고 늦은 회차에 먼저 매긴다."""
-    this_month = f"{today:%Y-%m}"
-    left, result = shortfall["amount"], {}
-    in_month = [d for d in dues if max(d[0][:7], this_month) == shortfall["month"]]
-    for due, contract_id, amount in sorted(in_month, reverse=True):
-        part = min(left, amount)
-        if part == 0:
-            break
-        left -= part
-        before = result.get(contract_id, {"lacking": 0})["lacking"]
-        result[contract_id] = {"date": due, "lacking": before + part}
-    return result
 
 
 def _status_line(first_due: str | None, shortfall: dict | None, today: date) -> str | None:

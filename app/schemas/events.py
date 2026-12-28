@@ -8,7 +8,7 @@ from pydantic import BaseModel
 
 
 class RepaymentCheck(BaseModel):
-    """trade → ai, 갚는 날 7일 전 (EVT-10)."""
+    """trade → ai, 갚는 날 7 · 5 · 3 · 1일 전 (EVT-10)."""
 
     userId: int
     dueDate: date

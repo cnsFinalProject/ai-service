@@ -219,7 +219,7 @@ class ProcessedEvent(Base):
 
 
 class ShortfallCheck(Base):
-    """7일 전 점검 결과. (사람, 갚는 날)마다 한 줄."""
+    """갚는 날 7 · 5 · 3 · 1일 전 점검 중 마지막 결과. (사람, 갚는 날)마다 한 줄."""
 
     __tablename__ = "tb_asst_lack_idnty_l"
 
@@ -231,3 +231,4 @@ class ShortfallCheck(Base):
     expected_balance: Mapped[int | None] = mapped_column("expc_blnc")
     lacking: Mapped[int | None] = mapped_column("lack_amt")
     notified_at: Mapped[datetime | None] = mapped_column("noti_dt")
+    updated_at: Mapped[datetime] = db_default("mdfcn_dt")

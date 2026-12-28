@@ -1,6 +1,6 @@
 """받은 이벤트 처리. PostgreSQL이 있어야 돈다."""
 
-from datetime import date
+from datetime import date, timedelta
 from uuid import uuid4
 
 import pytest
@@ -18,10 +18,10 @@ from tests.test_runs import run_loop, start
 DUE = date(2027, 2, 28)
 
 
-def check(sessions, user_id=7, due=DUE, backend=None):
+def check(sessions, user_id=7, due=DUE, backend=None, days_left=7):
     with sessions.begin() as session:
         event = RepaymentCheck(userId=user_id, dueDate=due)
-        check_repayment(session, event, backend or FakeBackend(), TODAY)
+        check_repayment(session, event, backend or FakeBackend(), due - timedelta(days=days_left))
 
 
 def saved(sessions):
@@ -64,6 +64,24 @@ def test_short_day_is_checked_and_notified_once(sessions, helper_on):
     checks, signals = saved(sessions)
     assert checks == [("SHORT", 100_000, 70_000, 30_000)]
     assert [(s["type"], s["dueDate"]) for s in signals] == [("ASSISTANT_SHORTFALL", "2027-02-28")]
+
+
+def test_still_short_is_notified_on_each_alert_day(sessions, helper_on):
+    for days_left in (8, 7, 6, 5, 4, 3, 2, 1, 0):
+        check(sessions, days_left=days_left)
+    checks, signals = saved(sessions)
+    assert len(checks) == 1
+    assert len(signals) == 4  # 7 · 5 · 3 · 1일 전
+
+
+def test_later_check_replaces_the_result(sessions, helper_on):
+    check(sessions)
+    backend = FakeBackend()
+    backend.balance[7] = 100_000
+    check(sessions, backend=backend, days_left=5)
+    checks, signals = saved(sessions)
+    assert checks == [("ENOUGH", 100_000, 100_000, None)]
+    assert len(signals) == 1
 
 
 def test_enough_day_sends_nothing(sessions, helper_on):
