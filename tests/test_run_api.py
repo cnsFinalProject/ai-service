@@ -13,7 +13,7 @@ from app.clients.fake import FakeBackend
 from app.db.models import Draft, OutboxEvent, Run, Setting
 from app.db.session import get_checkpointer, get_sessions
 from app.main import app
-from app.services.latest import split_shortfall
+from app.services.cashflow import short_contracts
 from tests.test_agent_loop import POSTPONE_LATE, TEXT, FakeModel, calls, finish, save, schedule
 from tests.test_runs import start
 
@@ -74,7 +74,12 @@ def test_button_to_draft(on):
     assert view["draft"]["checks"] == {"totalSame": True, "lastDateSame": True, "payable": True}
     [contract] = view["contracts"]
     assert (contract["statusLine"], contract["selectable"]) == ("3만원 모자람", True)
-    assert contract["shortfall"] == {"date": "2027-02-28", "lacking": 30000}
+    assert contract["shortfall"] == {
+        "date": "2027-02-28",
+        "needed": 100_000,
+        "balance": 70_000,
+        "lacking": 30_000,
+    }
 
     # 같은 요청을 다시 보내면 새로 짜지 않고 처음 실행을 돌려준다
     assert run(on, key=key).json() == {"runId": started.json()["runId"], "status": "SUCCEEDED"}
@@ -268,7 +273,25 @@ def test_settings(client, backend, sessions):
 def test_shortfall_goes_to_later_dues_first():
     dues = [("2027-01-31", 1, 50), ("2027-02-10", 2, 100), ("2027-02-28", 1, 30)]
     today = date(2027, 2, 21)
-    assert split_shortfall({"month": "2027-02", "amount": 60}, dues, today) == {
-        1: {"date": "2027-02-28", "lacking": 30},
-        2: {"date": "2027-02-10", "lacking": 30},
+    assert short_contracts({"balance": 120, "monthlyIn": {"2027-01": 0}}, dues, today) == {
+        1: {"date": "2027-02-28", "needed": 30, "balance": 0, "lacking": 30},
+        2: {"date": "2027-02-10", "needed": 100, "balance": 70, "lacking": 30},
+    }
+
+
+def test_alerted_due_next_month_is_marked_too():
+    dues = [("2027-01-30", 1, 200), ("2027-02-04", 2, 300), ("2027-02-20", 3, 10)]
+    today = date(2027, 1, 28)
+    assert short_contracts({"balance": 100, "monthlyIn": {"2026-12": 0}}, dues, today) == {
+        1: {"date": "2027-01-30", "needed": 200, "balance": 100, "lacking": 100},
+        2: {"date": "2027-02-04", "needed": 300, "balance": 0, "lacking": 300},
+    }
+
+
+def test_same_day_dues_share_the_shortfall():
+    dues = [("2027-02-28", 1, 50), ("2027-02-28", 2, 30)]
+    today = date(2027, 2, 21)
+    assert short_contracts({"balance": 40, "monthlyIn": {"2027-01": 0}}, dues, today) == {
+        1: {"date": "2027-02-28", "needed": 80, "balance": 40, "lacking": 10},
+        2: {"date": "2027-02-28", "needed": 80, "balance": 40, "lacking": 30},
     }

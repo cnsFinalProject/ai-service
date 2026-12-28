@@ -1,8 +1,12 @@
+import json
+import os
 from unittest.mock import patch
 
 import pytest
+from sqlalchemy import create_engine, text
 
-from tests.eval_runner import judge, run_case, unsupported
+from tests.conftest import clean_database
+from tests.eval_runner import copied_databases, judge, pick_cases, run_case, unsupported
 from tests.test_agent_loop import calls, save, schedule
 from tests.test_tracing import ScriptedModel
 
@@ -131,3 +135,34 @@ def test_judge_keeps_the_lowest_score():
         ]
     )
     assert judge(model, "{why} {message}", "2027-01", [item, item])["score"] == 3
+
+
+def test_picks_only_the_given_cases(tmp_path):
+    lines = [json.dumps({"id": f"dev-00{no}"}) for no in (1, 2, 3)]
+    (tmp_path / "dev.jsonl").write_text("\n".join(lines), encoding="utf-8")
+
+    assert len(pick_cases(tmp_path, "dev", None)) == 3
+    picked = pick_cases(tmp_path, "dev", ["dev-003", "dev-001"])
+    assert [case["id"] for case in picked] == ["dev-001", "dev-003"]
+    with pytest.raises(SystemExit, match="dev-009"):
+        pick_cases(tmp_path, "dev", ["dev-001", "dev-009"])
+
+
+def test_copies_the_database_and_drops_the_copies():
+    url = os.getenv("TEST_DATABASE_URL")
+    if not url:
+        pytest.skip("TEST_DATABASE_URL이 없다")
+    with copied_databases(url, 2) as copies:
+        assert len(set(copies) | {url}) == 3
+        for copy in copies:
+            with clean_database(copy) as sessions, sessions() as session:
+                assert session.scalar(text("SELECT count(*) FROM tb_asst_excn_t")) == 0
+    engine = create_engine(url)
+    with engine.connect() as connection:
+        left = connection.scalar(
+            text(
+                "SELECT count(*) FROM pg_database WHERE datname LIKE 'eval%' || current_database()"
+            )
+        )
+    engine.dispose()
+    assert left == 0

@@ -3,7 +3,8 @@
 from calendar import monthrange
 from collections import Counter
 from collections.abc import Iterable
-from datetime import date
+from datetime import date, timedelta
+from itertools import groupby
 
 from app.clients import try_read
 from app.clients.fake import FakeBackend
@@ -120,6 +121,38 @@ def first_shortfall(
         if left < 0:
             return {"month": month, "amount": -left}
     return None
+
+
+def short_contracts(
+    cashflow: dict, dues: Iterable[tuple[str, int, int]], today: date
+) -> dict[int, dict]:
+    """약속별로 처음 모자라는 갚는 날. 갚는 날이 빠른 회차부터 낸다고 본다.
+
+    needed는 그날 갚을 돈 모두, balance는 앞 회차를 내고 그날 남아 있을 돈, lacking은 이 약속 몫이다.
+    """
+    dues = sorted(dues)
+    first = first_shortfall(cashflow, dues, today)
+    if first is None:
+        return {}
+    # 7일 전 알림을 받은 회차는 다음 달이어도 표시한다
+    until = max(f"{first['month']}-31", (today + timedelta(days=7)).isoformat())
+    earlier, result = 0, {}
+    for due, same_day in groupby(dues, key=lambda d: d[0]):
+        if due > until:
+            break
+        amounts = [(contract_id, amount) for _, contract_id, amount in same_day]
+        needed = sum(amount for _, amount in amounts)
+        month = max(due[:7], f"{today:%Y-%m}")
+        balance = max(_balance_in(cashflow, month, today) - earlier, 0)
+        left = needed - balance
+        for contract_id, amount in reversed(amounts):
+            if (part := min(left, amount)) <= 0:
+                break
+            left -= part
+            row = {"date": due, "needed": needed, "balance": balance, "lacking": part}
+            result.setdefault(contract_id, row)
+        earlier += needed
+    return result
 
 
 def check_due_date(backend: FakeBackend, user_id: int, due: str, today: date) -> tuple[int, int]:
