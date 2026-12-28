@@ -8,7 +8,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
 from app.clients.fake import FakeBackend
-from app.db.models import Draft, ProcessedEvent, ShortfallCheck
+from app.db.models import Draft, OutboxEvent, ProcessedEvent, ShortfallCheck
 from app.schemas.events import ChangeAnswered, RepaymentCheck
 from app.services.cashflow import check_due_date
 from app.services.settings import get_setting
@@ -47,8 +47,18 @@ def check_repayment(
             "needed": needed,
             "expected_balance": balance,
             "lacking": needed - balance if short else None,
-            "notified_at": datetime.now(UTC) if short else None,
         }
+        if short:
+            # 같은 날 갚는 약속이 여럿이라 이벤트가 또 와도 eventId가 같아 한 번만 나간다
+            event_id = add_signal(
+                session, event.userId, "ASSISTANT_SHORTFALL", due=due, seq=days_left
+            )
+            # 그래서 알린 시각도 처음 넣은 때 그대로다
+            check["notified_at"] = (
+                select(OutboxEvent.created_at)
+                .where(OutboxEvent.event_id == event_id)
+                .scalar_subquery()
+            )
     session.execute(
         insert(ShortfallCheck)
         .values(user_id=event.userId, due_date=event.dueDate, **check)
@@ -61,9 +71,6 @@ def check_repayment(
             },
         )
     )
-    if check["result"] == "SHORT":
-        # 같은 날 갚는 약속이 여럿이라 이벤트가 또 와도 eventId가 같아 한 번만 나간다
-        add_signal(session, event.userId, "ASSISTANT_SHORTFALL", due=due, seq=days_left)
 
 
 def record_answer(session: Session, event: ChangeAnswered) -> None:

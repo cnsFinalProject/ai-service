@@ -580,17 +580,22 @@ def copied_databases(url: str, count: int):
     names = []
     try:
         with engine.connect() as connection:
-            for no in range(1, count + 1):
-                name = f"eval{no}_{base.database}"
-                # 지난 실행이 중간에 꺼졌으면 남아 있다. 다른 실행이 쓰는 중이면 여기서 멈춘다
-                connection.execute(text(f'DROP DATABASE IF EXISTS "{name}"'))
-                connection.execute(text(f'CREATE DATABASE "{name}" TEMPLATE "{base.database}"'))
-                names.append(name)
-        yield [base.set(database=n).render_as_string(hide_password=False) for n in names]
+            # 복사본 이름이 같아 두 실행이 서로의 DB를 지운다. 잠금은 접속이 끊기면 저절로 풀린다
+            lock = select(func.pg_try_advisory_lock(func.hashtext(base.database)))
+            if not connection.scalar(lock):
+                raise SystemExit(f"다른 평가 실행이 {base.database}를 쓰고 있다")
+            try:
+                for no in range(1, count + 1):
+                    name = f"eval{no}_{base.database}"
+                    # 지난 실행이 중간에 꺼졌으면 남아 있다
+                    connection.execute(text(f'DROP DATABASE IF EXISTS "{name}"'))
+                    connection.execute(text(f'CREATE DATABASE "{name}" TEMPLATE "{base.database}"'))
+                    names.append(name)
+                yield [base.set(database=n).render_as_string(hide_password=False) for n in names]
+            finally:
+                for name in names:
+                    connection.execute(text(f'DROP DATABASE "{name}"'))
     finally:
-        with engine.connect() as connection:
-            for name in names:
-                connection.execute(text(f'DROP DATABASE "{name}"'))
         engine.dispose()
 
 
@@ -598,17 +603,24 @@ def copied_databases(url: str, count: int):
 _worker: dict[str, Any] = {}
 
 
-def _start_worker(urls, root: Path, judge_name: str | None) -> None:
+def _load(root: Path, judge_name: str | None) -> dict[str, Any]:
     checker = _load_checker(root)
     rubric = (root / "rubric.md").read_text(encoding="utf-8")
-    _worker.update(
-        url=urls.get(),
-        checker=checker,
-        fixtures=checker.load_fixtures(root),
-        prompt=re.search(r"심판 프롬프트.*?```\w*\n(.*?)```", rubric, re.DOTALL).group(1),
-        judge_model=_judge_model(judge_name) if judge_name else None,
-        models=(assistant.get_model(), assistant.get_fallback_model(), assistant.get_embedder()),
-    )
+    return {
+        "checker": checker,
+        "fixtures": checker.load_fixtures(root),
+        "prompt": re.search(r"심판 프롬프트.*?```\w*\n(.*?)```", rubric, re.DOTALL).group(1),
+        "judge_model": _judge_model(judge_name) if judge_name else None,
+        "models": (
+            assistant.get_model(),
+            assistant.get_fallback_model(),
+            assistant.get_embedder(),
+        ),
+    }
+
+
+def _start_worker(urls, root: Path, judge_name: str | None) -> None:
+    _worker.update(_load(root, judge_name), url=urls.get())
 
 
 def _run_one(case: dict) -> dict:
@@ -647,10 +659,8 @@ def main() -> None:
     parser.add_argument("--judge-model", help="없으면 코드 검사에 쓸 결과만 만든다")
     args = parser.parse_args()
 
-    # 키나 모델 이름이 틀렸으면 프로세스를 띄우기 전에 여기서 멈춘다
-    assistant.get_model()
-    if args.judge_model:
-        _judge_model(args.judge_model)
+    # 키 · 모델 이름 · 평가셋 파일이 틀렸으면 지난 결과를 비우기 전에 여기서 멈춘다
+    _load(args.root, args.judge_model)
     cases = pick_cases(args.root, args.split, args.ids)
     jobs, spawn = min(args.jobs, len(cases)), get_context("spawn")
     with copied_databases(os.environ["TEST_DATABASE_URL"], jobs) as copies:
@@ -658,10 +668,11 @@ def main() -> None:
         for copy in copies:
             urls.put(copy)
         with (
-            args.out.open("w", encoding="utf-8") as file,
+            # 파일보다 먼저 연다. --jobs가 틀리면 지난 결과를 비우기 전에 여기서 멈춘다
             ProcessPoolExecutor(
                 jobs, spawn, _start_worker, (urls, args.root, args.judge_model)
             ) as pool,
+            args.out.open("w", encoding="utf-8") as file,
         ):
             for row in pool.map(_run_one, cases):
                 file.write(json.dumps(row, ensure_ascii=False) + "\n")

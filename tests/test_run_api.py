@@ -288,6 +288,12 @@ def test_alerted_due_next_month_is_marked_too():
     }
 
 
+def test_same_day_dues_of_one_contract_are_added_up():
+    dues = [("2027-02-28", 1, 100), ("2027-02-28", 1, 100)]
+    short = short_contracts({"balance": 70, "monthlyIn": {"2027-01": 0}}, dues, date(2027, 2, 21))
+    assert short == {1: {"date": "2027-02-28", "needed": 200, "balance": 70, "lacking": 130}}
+
+
 def test_same_day_dues_share_the_shortfall():
     dues = [("2027-02-28", 1, 50), ("2027-02-28", 2, 30)]
     today = date(2027, 2, 21)

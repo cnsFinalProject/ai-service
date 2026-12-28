@@ -68,6 +68,15 @@ def test_short_day_is_checked_and_notified_once(sessions, helper_on):
     assert [(s["type"], s["dueDate"]) for s in signals] == [("ASSISTANT_SHORTFALL", "2027-02-28")]
 
 
+def test_repeated_event_keeps_the_notified_time(sessions, helper_on):
+    times = []
+    for days_left in (7, 7, 5):
+        check(sessions, days_left=days_left)
+        with sessions() as session:
+            times.append(session.scalar(select(ShortfallCheck.notified_at)))
+    assert times[0] == times[1] < times[2]
+
+
 def test_still_short_is_notified_on_each_alert_day(sessions, helper_on):
     for days_left in (8, 7, 6, 5, 4, 3, 2, 1, 0):
         check(sessions, days_left=days_left)

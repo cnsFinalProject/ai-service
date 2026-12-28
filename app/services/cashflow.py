@@ -140,12 +140,14 @@ def short_contracts(
     for due, same_day in groupby(dues, key=lambda d: d[0]):
         if due > until:
             break
-        amounts = [(contract_id, amount) for _, contract_id, amount in same_day]
-        needed = sum(amount for _, amount in amounts)
+        amounts = Counter()  # 한 약속의 회차 두 개가 같은 날일 수 있어 약속별로 더한다
+        for _, contract_id, amount in same_day:
+            amounts[contract_id] += amount
+        needed = amounts.total()
         month = max(due[:7], f"{today:%Y-%m}")
         balance = max(_balance_in(cashflow, month, today) - earlier, 0)
         left = needed - balance
-        for contract_id, amount in reversed(amounts):
+        for contract_id, amount in reversed(amounts.items()):
             if (part := min(left, amount)) <= 0:
                 break
             left -= part
