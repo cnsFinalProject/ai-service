@@ -207,6 +207,7 @@ class OutboxEvent(Base):
     payload: Mapped[dict] = mapped_column("telgm_cn")
     status: Mapped[str] = db_default("stts_cd")
     published_at: Mapped[datetime | None] = mapped_column("pstg_dt")
+    created_at: Mapped[datetime] = db_default("crt_dt")
 
 
 class ProcessedEvent(Base):

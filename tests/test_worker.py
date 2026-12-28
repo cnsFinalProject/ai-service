@@ -112,6 +112,7 @@ def test_check_event_becomes_signal(sessions, run_worker):
     event = until(published)
     signal = received("signal", str(event.event_id))
     assert signal.key() == b"7"
+    assert signal.timestamp()[1] == int(event.created_at.timestamp() * 1000)
     assert json.loads(signal.value()) == event.payload
     assert count(sessions, ProcessedEvent) == count(sessions, ShortfallCheck) == 1
 
