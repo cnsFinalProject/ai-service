@@ -1,6 +1,6 @@
 """받은 이벤트 처리. PostgreSQL이 있어야 돈다."""
 
-from datetime import date
+from datetime import UTC, date, datetime
 from uuid import uuid4
 
 import pytest
@@ -8,10 +8,12 @@ from sqlalchemy import select
 
 from app.clients.fake import TODAY, FakeBackend
 from app.db.models import Draft, OutboxEvent, ShortfallCheck
+from app.events import relay
 from app.schemas.events import ChangeAnswered, RepaymentCheck
 from app.services.events import check_repayment, is_new, record_answer
 from app.services.latest import read_latest
 from app.services.settings import turn_on
+from app.services.signals import add_signal
 from tests.test_agent_loop import calls, finish
 from tests.test_runs import run_loop, start
 
@@ -98,3 +100,16 @@ def test_answer_to_unknown_draft_fails(sessions):
     event = ChangeAnswered(contractId=1, changeId=31, assistantDraftId=uuid4(), answer="EXPIRED")
     with sessions.begin() as session, pytest.raises(LookupError):
         record_answer(session, event)
+
+
+def test_late_event_keeps_its_created_time(sessions, monkeypatch):
+    night = datetime(2027, 2, 21, 14, 30, tzinfo=UTC)  # 한국 시각 밤 11시 30분
+    with sessions.begin() as session:
+        add_signal(session, 7, "SHORTFALL", due="2027-02-28")
+        session.flush()
+        session.scalars(select(OutboxEvent)).one().created_at = night
+
+    sent = []
+    monkeypatch.setattr(relay, "send", lambda *args: sent.append(args[-1]))
+    relay.publish_pending(sessions, None)
+    assert sent == [int(night.timestamp() * 1000)]
