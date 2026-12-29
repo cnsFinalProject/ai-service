@@ -3,12 +3,13 @@
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
+import pytest
 from langchain.messages import ToolMessage
 from sqlalchemy import select
 
 from app.clients import BackendError
 from app.db.models import OutboxEvent, Question, Run
-from tests.test_agent_loop import FakeModel, finish
+from tests.test_agent_loop import FakeModel, calls, finish
 from tests.test_ask import ASK_INCOME, ASK_SHARE, checkpoints, replies, with_second_contract
 from tests.test_run_api import (  # noqa: F401 - 픽스처
     BASE,
@@ -53,6 +54,21 @@ def test_answer_continues_to_a_draft(on, sessions):  # noqa: F811
         # 멈추기 전에 부른 것까지 이어서 센다: 모델 2 + 2번, 도구 4 + 2번
         assert (run.model_calls, run.tool_calls) == (4, 6)
         assert all(step["done"] for step in run.steps)
+
+
+@pytest.mark.parametrize("ask_first", [True, False])
+def test_question_asked_with_another_tool_is_not_lost(on, ask_first):  # noqa: F811
+    """둘을 한 번에 부르면 LangGraph가 내는 마지막 상태에는 질문이 없다."""
+    both = [("ask_user", {"topic": "NEXT_INCOME_DATE"}), ("get_cashflow_summary", {})]
+    read = calls(("list_my_contracts", {}), ("get_installments", {"contract_id": 1}))
+    replies(read, calls(*(both if ask_first else both[::-1])))
+    run_id = press(on).json()["runId"]
+    view = latest(on)
+    assert (view["run"]["status"], view["draft"]) == ("NEEDS_USER", None)
+
+    replies(*finish())
+    answer(on, run_id, view["question"]["questionId"])
+    assert latest(on)["run"]["status"] == "SUCCEEDED"
 
 
 def test_long_numbers_reach_neither_the_model_nor_the_db(on, sessions, monkeypatch):  # noqa: F811

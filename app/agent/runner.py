@@ -56,11 +56,13 @@ def execute(
     try:
         with sessions() as session:
             thread_id = str(session.get_one(Run, run_id).run_id)
-        state = {}
+        state, asked = {}, None
         for state in stream_draft(model, checkpointer, thread_id, context, step, fallback):
             if not _record(sessions, run_id, state):
                 return
-        if asked := state.get("__interrupt__"):
+            # 다른 도구와 함께 물으면 마지막 상태에는 질문이 없다
+            asked = state.get("__interrupt__") or asked
+        if asked:
             waiting = _wait_for_answer(sessions, run_id, asked[0].value)
             return
         if state.get("declined"):  # 저장도 같이 불렀으면 거절이 먼저다
