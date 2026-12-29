@@ -29,9 +29,9 @@ def test_no_contract_or_enough_money_is_none():
 
 def test_changed_schedule_replaces_only_that_contract():
     split = [
-        {"no": 2, "due": "2027-02-28", "amount": 70000},
-        {"no": 2, "due": "2027-03-05", "amount": 30000},
-        {"no": 3, "due": "2027-03-31", "amount": 100000},
+        {"label": "2", "due": "2027-02-28", "amount": 70000},
+        {"label": "2", "due": "2027-03-05", "amount": 30000},
+        {"label": "3", "due": "2027-03-31", "amount": 100000},
     ]
     assert shortfall(FakeBackend(), 7, {1: split}) is None
 

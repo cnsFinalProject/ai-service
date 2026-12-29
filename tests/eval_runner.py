@@ -110,18 +110,19 @@ class EvalBackend(FakeBackend):
                     or ({"status": "PENDING"} if c["contractId"] in sent else None),
                 }
             )
+            rows = data["installments"].get(c["contractId"], [])
+            split = {r["no"] for r in rows if r["subNo"] > 1}
             self.installments[contract_id] = [
                 {
                     "installmentId": contract_id * 100 + i,
-                    "no": r["no"],
-                    "subNo": r["subNo"],
+                    "label": f"{r['no']}-{r['subNo']}" if r["no"] in split else str(r["no"]),
                     "due": r["due"],
                     "amount": r["amount"],
                     "paidAmount": r["paid"],
                     "pendingAmount": r["pending"],
                     "status": r["status"],
                 }
-                for i, r in enumerate(data["installments"].get(c["contractId"], []))
+                for i, r in enumerate(rows)
                 if r["amount"] - r["paid"] - r["pending"] > 0
             ]
         self.balance, self.transactions = {ME: data["cashflow"]["balance"]}, {ME: []}
@@ -258,10 +259,12 @@ def _put_past(session, data: dict, backend: EvalBackend) -> dict:
         lenders = {c["contractId"]: c["lenderId"] for c in backend.contracts[ME]}
         items = []
         for c in ids:
-            rows = [{k: r[k] for k in ("no", "due", "amount")} for r in backend.installments[c]]
+            rows = [{k: r[k] for k in ("label", "due", "amount")} for r in backend.installments[c]]
             new = rows
             if "items" in d:
-                new = [{"no": no, "due": due, "amount": amount} for no, due, amount in after[c]]
+                new = [
+                    {"label": str(no), "due": due, "amount": amount} for no, due, amount in after[c]
+                ]
                 new = change_request(backend.installments[c], new)[1]
             items.append(
                 DraftItem(contract_id=c, lender_id=lenders[c], chosen=True, before=rows, after=new)

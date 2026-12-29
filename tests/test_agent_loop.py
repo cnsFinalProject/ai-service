@@ -38,7 +38,7 @@ def calls(*tool_calls: tuple[str, dict]) -> AIMessage:
 
 
 def schedule(*rows, contract_id=1):
-    lines = [{"no": no, "due": due, "amount": amount} for no, due, amount in rows]
+    lines = [{"label": str(no), "due": due, "amount": amount} for no, due, amount in rows]
     return ("simulate_schedule", {"schedules": [{"contract_id": contract_id, "rows": lines}]})
 
 
@@ -83,7 +83,7 @@ def test_loop_reads_then_saves():
     assert results[-1] == {"ok": True}
     item = result["draft"]["items"][0]
     assert (item["contractId"], item["reason"]) == (1, TEXT["reason"])
-    assert item["after"][1] == {"no": 2, "due": "2027-03-05", "amount": 30000}
+    assert item["after"][1] == {"label": "2", "due": "2027-03-05", "amount": 30000}
 
 
 def test_model_cannot_see_or_set_user_id():
@@ -143,7 +143,7 @@ def test_simulate_keeps_numbers_on_server():
     assert set(result["plans"]) == {results[0]["planId"], results[1]["planId"]}
     saved = result["plans"][results[0]["planId"]]["schedules"][0]
     assert saved["contractId"] == 1
-    assert saved["after"][1] == {"no": 2, "due": "2027-03-05", "amount": 30000}
+    assert saved["after"][1] == {"label": "2", "due": "2027-03-05", "amount": 30000}
     assert saved["before"][0]["amount"] == 100000
 
 

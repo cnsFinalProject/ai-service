@@ -1,6 +1,5 @@
 """바꿀 일정이 contract의 변경 요청 규칙에 맞는지 보고, 자동 확인 3개를 계산한다."""
 
-from collections import Counter
 from datetime import date
 
 from app.services.cashflow import remaining
@@ -9,19 +8,17 @@ MAX_ROWS = 24
 
 
 def schedule_errors(installments: list[dict], rows: list[dict], today: date) -> list[str]:
-    """틀린 점을 LLM이 읽고 고칠 수 있는 문장으로 돌려준다. rows는 {no, due, amount} 줄.
+    """틀린 점을 LLM이 읽고 고칠 수 있는 문장으로 돌려준다. rows는 {label, due, amount} 줄.
 
     합계와 마지막 날은 여기서 막지 않는다. 사용자가 시킨 안은 확인 실패로 표시해 저장해야 해서다.
     """
     unfinished = [i for i in installments if remaining(i) > 0]
-    now, new = Counter(i["no"] for i in unfinished), Counter(row["no"] for row in rows)
+    now, new = {i["label"] for i in unfinished}, {row["label"] for row in rows}
     errors = []
-    if missing := sorted(set(now) - set(new)):
+    if missing := sorted(now - new):
         errors.append(f"안 끝난 회차가 빠졌다: {missing}")
-    if unknown := sorted(set(new) - set(now)):
+    if unknown := sorted(new - now):
         errors.append(f"없거나 이미 끝난 회차다: {unknown}")
-    if fewer := sorted(no for no in now if 0 < new[no] < now[no]):
-        errors.append(f"나뉜 회차는 합칠 수 없다: {fewer}")
     if any(row["amount"] <= 0 for row in rows):
         errors.append("금액은 0보다 커야 한다")
     dues = [row["due"] for row in rows]
@@ -32,8 +29,8 @@ def schedule_errors(installments: list[dict], rows: list[dict], today: date) -> 
     # 끝난 줄까지 센 24줄은 끝난 회차를 아는 contract가 INT-CTR-04에서 본다
     if len(rows) > MAX_ROWS:
         errors.append(f"{MAX_ROWS}줄을 넘었다")
-    if sorted((i["no"], i["due"], remaining(i)) for i in unfinished) == sorted(
-        (row["no"], row["due"], row["amount"]) for row in rows
+    if sorted((i["label"], i["due"], remaining(i)) for i in unfinished) == sorted(
+        (row["label"], row["due"], row["amount"]) for row in rows
     ):
         errors.append("지금 일정과 같다. 바꿀 약속만 넣는다")
     return errors

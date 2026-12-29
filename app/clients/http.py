@@ -43,19 +43,17 @@ class HttpBackend:
         return [str(e) for e in result.get("errors") or ["contract의 변경 규칙에 맞지 않는다"]]
 
     def remaining_installments(self, contract_id: int) -> list[dict]:
-        """INT-TR-02. 회차 이름 "2-1"을 no 2 · subNo 1로 나눈다."""
+        """INT-TR-02. 회차 이름은 "2-1-1"처럼 여러 단계일 수 있어 글자 그대로 넘긴다."""
         path = f"/internal/contracts/{contract_id}/installments/remaining"
         result = _call(self._trade, "GET", path)
         pending = result.get("pendingRepayment") or {}
         installments = []
         for item in result["items"]:
-            no, _, sub_no = item["label"].partition("-")
             in_progress = item["installmentId"] == pending.get("installmentId")
             installments.append(
                 {
                     "installmentId": item["installmentId"],
-                    "no": int(no),
-                    "subNo": int(sub_no or 1),
+                    "label": item["label"],
                     "due": item["dueDate"],
                     "amount": item["amount"],
                     "paidAmount": 0,  # 회차 일부만 갚는 기능이 없다
