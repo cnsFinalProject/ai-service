@@ -6,7 +6,7 @@ from app.agent.context import AgentContext
 from app.clients import BackendError
 from app.services.cashflow import read_cashflow, remaining
 
-INSTALLMENT_FIELDS = ("no", "subNo", "due", "amount", "paidAmount", "pendingAmount", "status")
+INSTALLMENT_FIELDS = ("label", "due", "amount", "paidAmount", "pendingAmount", "status")
 
 
 def borrowed_contract(ctx: AgentContext, contract_id: int) -> dict:

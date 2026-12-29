@@ -15,9 +15,9 @@ def build_draft(user_id: int, saved: dict, contracts: list[dict], chosen: set[in
     for item in saved["items"]:
         contract = by_id[item["contractId"]]
         before = _unfinished(item["before"])
-        after = _by_no(item["after"])
-        for no, rows in before.items():
-            if kind := _change(rows, after[no]):
+        after = _by_label(item["after"])
+        for label, rows in before.items():
+            if kind := _change(rows, after[label]):
                 kinds.add(kind)
                 days.append(date.fromisoformat(rows[0]["due"]))
         items.append(
@@ -25,8 +25,8 @@ def build_draft(user_id: int, saved: dict, contracts: list[dict], chosen: set[in
                 contract_id=contract["contractId"],
                 lender_id=contract["lenderId"],
                 chosen=contract["contractId"] in chosen,
-                before=_labeled(before, before),
-                after=_labeled(before, after),
+                before=_labeled(before),
+                after=_labeled(after),
                 reason=item["reason"],
                 message=item["message"],
             )
@@ -49,14 +49,14 @@ def build_draft(user_id: int, saved: dict, contracts: list[dict], chosen: set[in
 
 def change_request(before: list[dict], after: list[dict]) -> tuple[str, list[dict]]:
     """약속 하나의 바꾼 일정을 contract에 보낼 종류와 회차 줄로 바꾼다."""
-    old, new = _unfinished(before), _by_no(after)
+    old, new = _unfinished(before), _by_label(after)
     # contract에는 BOTH가 없어, 하나라도 나누면 SPLIT으로 보낸다
-    split = any(_change(rows, new[no]) == "SPLIT" for no, rows in old.items())
-    return "SPLIT" if split else "POSTPONE", _labeled(old, new)
+    split = any(_change(rows, new[label]) == "SPLIT" for label, rows in old.items())
+    return "SPLIT" if split else "POSTPONE", _labeled(new)
 
 
-def _unfinished(installments: list[dict]) -> dict[int, list[dict]]:
-    return _by_no([{**i, "amount": remaining(i)} for i in installments if remaining(i) > 0])
+def _unfinished(installments: list[dict]) -> dict[str, list[dict]]:
+    return _by_label([{**i, "amount": remaining(i)} for i in installments if remaining(i) > 0])
 
 
 def _requests_left(limits: dict) -> int:
@@ -70,25 +70,22 @@ def _change(old: list[dict], new: list[dict]) -> str | None:
     return None if same else "POSTPONE"
 
 
-def _labeled(before: dict[int, list[dict]], rows: dict[int, list[dict]]) -> list[dict]:
-    """화면에 보일 회차 이름을 붙인다. 2회차를 나누면 2-1 · 2-2, 안 나눴으면 2."""
-    labeled = []
-    for no, group in sorted(rows.items()):
-        first = before[no][0]["subNo"]
-        whole = len(group) == 1 and first == 1
-        labeled += [
-            {
-                "label": str(no) if whole else f"{no}-{first + i}",
-                "dueDate": row["due"],
-                "amount": row["amount"],
-            }
-            for i, row in enumerate(group)
-        ]
-    return labeled
+def _labeled(groups: dict[str, list[dict]]) -> list[dict]:
+    """화면에 보일 회차 이름을 붙인다. 나눈 회차만 뒤에 번호를 더한다: 2-1을 나누면 2-1-1 · 2-1-2."""
+    rows = [
+        {
+            "label": label if len(group) == 1 else f"{label}-{i}",
+            "dueDate": row["due"],
+            "amount": row["amount"],
+        }
+        for label, group in groups.items()
+        for i, row in enumerate(group, 1)
+    ]
+    return sorted(rows, key=lambda r: r["dueDate"])
 
 
-def _by_no(rows: list[dict]) -> dict[int, list[dict]]:
+def _by_label(rows: list[dict]) -> dict[str, list[dict]]:
     groups = defaultdict(list)
     for row in sorted(rows, key=lambda r: r["due"]):
-        groups[row["no"]].append(row)
+        groups[row["label"]].append(row)
     return groups

@@ -18,7 +18,9 @@ from app.services.schedule import run_checks, schedule_errors
 
 
 class ScheduleRow(BaseModel):
-    no: int = Field(description="get_installments의 회차 번호. 나누면 같은 번호를 여러 줄 적는다")
+    label: str = Field(
+        description="get_installments의 label 그대로. 나누면 같은 label을 여러 줄 적는다"
+    )
     due: date
     amount: int = Field(description="원")
 

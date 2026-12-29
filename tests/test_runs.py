@@ -14,7 +14,7 @@ from app.agent.runner import execute
 from app.clients.fake import FakeBackend
 from app.core.errors import AppError
 from app.db.models import OutboxEvent, Run
-from app.services.drafts import build_draft
+from app.services.drafts import build_draft, change_request
 from app.services.runs import fail, find_same_request, lock_running, start_run
 from tests.test_agent_loop import POSTPONE_LATE, TEXT, FakeModel, calls, finish, save
 
@@ -165,10 +165,9 @@ def test_overdue_run_times_out_and_frees_the_user(sessions):
         assert (session.get(Run, new).error_code, session.get(Run, new).draft) == ("TIMEOUT", None)
 
 
-def installment(no, due, amount, sub_no=1, paid=0):
+def installment(label, due, amount, paid=0):
     return {
-        "no": no,
-        "subNo": sub_no,
+        "label": label,
         "due": due,
         "amount": amount,
         "paidAmount": paid,
@@ -186,22 +185,22 @@ def test_draft_labels_title_and_kind():
             {
                 "contractId": 1,
                 "before": [
-                    installment(1, "2027-01-31", 500, paid=500),
-                    installment(2, "2027-03-05", 300, sub_no=2),
-                    installment(3, "2027-03-31", 1000, paid=400),
+                    installment("1", "2027-01-31", 500, paid=500),
+                    installment("2-2", "2027-03-05", 300),
+                    installment("3", "2027-03-31", 1000, paid=400),
                 ],
                 "after": [
-                    {"no": 2, "due": "2027-03-10", "amount": 300},
-                    {"no": 3, "due": "2027-03-31", "amount": 600},
+                    {"label": "2-2", "due": "2027-03-10", "amount": 300},
+                    {"label": "3", "due": "2027-03-31", "amount": 600},
                 ],
                 **text,
             },
             {
                 "contractId": 2,
-                "before": [installment(1, "2027-04-01", 900)],
+                "before": [installment("1", "2027-04-01", 900)],
                 "after": [
-                    {"no": 1, "due": "2027-04-01", "amount": 400},
-                    {"no": 1, "due": "2027-04-02", "amount": 500},
+                    {"label": "1", "due": "2027-04-01", "amount": 400},
+                    {"label": "1", "due": "2027-04-02", "amount": 500},
                 ],
                 **text,
             },
@@ -214,3 +213,21 @@ def test_draft_labels_title_and_kind():
     assert [(r["label"], r["amount"]) for r in draft.items[0].before] == [("2-2", 300), ("3", 600)]
     assert [r["label"] for r in draft.items[0].after] == ["2-2", "3"]
     assert [r["label"] for r in draft.items[1].after] == ["1-1", "1-2"]
+
+
+def test_split_again_keeps_the_other_labels():
+    before = [
+        installment("2-1", "2027-02-28", 700),
+        installment("2-2", "2027-03-05", 300),
+        installment("10", "2027-04-30", 1000),
+    ]
+    after = [
+        {"label": "2-1", "due": "2027-02-28", "amount": 400},
+        {"label": "2-1", "due": "2027-03-10", "amount": 300},
+        {"label": "2-2", "due": "2027-03-05", "amount": 300},
+        {"label": "10", "due": "2027-04-30", "amount": 1000},
+    ]
+    kind, rows = change_request(before, after)
+    assert kind == "SPLIT"
+    # 갚는 날 순서. 나눈 2-1만 이름이 바뀐다
+    assert [r["label"] for r in rows] == ["2-1-1", "2-2", "2-1-2", "10"]

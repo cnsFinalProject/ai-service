@@ -48,10 +48,10 @@ def test_installment_label_and_pending_repayment_are_translated():
         row = {"installmentId": number, "label": label, "dueDate": "2027-02-28"}
         return row | {"amount": 50000, "status": "SCHEDULED"}
 
-    body = {"remaining": 100000, "items": [item(11, "2-2"), item(12, "3")]}
+    body = {"remaining": 100000, "items": [item(11, "2-1-1"), item(12, "3")]}
     body["pendingRepayment"] = {"installmentId": 12, "amount": 50000, "status": "CONFIRMING"}
     rows = backend(lambda request: httpx.Response(200, json=body)).remaining_installments(1)
-    assert [(r["no"], r["subNo"], r["pendingAmount"]) for r in rows] == [(2, 2, 0), (3, 1, 50000)]
+    assert [(r["label"], r["pendingAmount"]) for r in rows] == [("2-1-1", 0), ("3", 50000)]
     assert rows[0]["due"] == "2027-02-28"
 
     body["pendingRepayment"] = None

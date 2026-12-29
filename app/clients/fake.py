@@ -34,10 +34,10 @@ class FakeBackend:
         }
         self.installments = {
             1: [
-                _installment(12, 2, "2027-02-28", 100000),
-                _installment(13, 3, "2027-03-31", 100000),
+                _installment(12, "2", "2027-02-28", 100000),
+                _installment(13, "3", "2027-03-31", 100000),
             ],
-            2: [_installment(21, 1, "2027-02-28", 500000)],
+            2: [_installment(21, "1", "2027-02-28", 500000)],
         }
         self.balance = {7: 70000, 8: 0}
         self.transactions = {
@@ -81,11 +81,10 @@ class FakeBackend:
         }
 
 
-def _installment(installment_id: int, no: int, due: str, amount: int) -> dict:
+def _installment(installment_id: int, label: str, due: str, amount: int) -> dict:
     return {
         "installmentId": installment_id,
-        "no": no,
-        "subNo": 1,
+        "label": label,
         "due": due,
         "amount": amount,
         "paidAmount": 0,
