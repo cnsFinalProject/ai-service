@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 
 from app.clients import try_read
 from app.clients.fake import FakeBackend
-from app.db.models import Draft, Question, Run
+from app.db.models import Draft, DraftItem, Question, Run
 from app.services.cashflow import (
     incomes,
     read_cashflow,
@@ -44,7 +44,7 @@ def read_latest(session: Session, user_id: int, backend: FakeBackend, today: dat
             view["question"] = _question(run.questions[-1], user_id, backend, today)
     if draft := _newest(session, Draft, user_id):
         view["draft"] = _draft(draft)
-        view["lastRejection"] = _last_rejection(draft)
+        view["lastRejection"] = _last_rejection(session, draft)
     view["contracts"] = _contracts(user_id, backend, today)
     if run:
         # 이름은 저장하지 않으니 화면을 그릴 때 붙인다
@@ -111,9 +111,24 @@ def _draft(draft: Draft) -> dict:
     }
 
 
-def _last_rejection(draft: Draft) -> dict | None:
+def _last_rejection(session: Session, draft: Draft) -> dict | None:
+    if draft.status == "READY":  # 거절 뒤 다시 짠 안이면 거절 이유는 바로 앞의 안에 있다
+        contract_ids = [item.contract_id for item in draft.items]
+        draft = session.scalar(
+            select(Draft)
+            .where(
+                Draft.user_id == draft.user_id,
+                Draft.id < draft.id,
+                Draft.status != "DISCARDED",
+                Draft.items.any(DraftItem.contract_id.in_(contract_ids)),
+            )
+            .order_by(Draft.id.desc())
+            .limit(1)
+        )
+    if draft is None or draft.status != "REJECTED":
+        return None
     answered = [item for item in draft.items if item.answered_at]
-    if draft.status != "REJECTED" or not answered:
+    if not answered:
         return None
     item = max(answered, key=lambda i: i.answered_at)
     return {

@@ -123,6 +123,34 @@ def test_answer_rejects_draft(sessions, helper_on, draft_id, answer, reason):
         assert (rejection["contractId"], rejection["reason"]) == (1, reason)
 
 
+def test_new_draft_keeps_the_rejection_before_it(sessions, helper_on, draft_id):
+    with sessions.begin() as session:
+        event = ChangeAnswered(
+            contractId=1,
+            changeId=31,
+            assistantDraftId=draft_id,
+            answer="REJECTED",
+            reason="어려워요",
+        )
+        record_answer(session, event)
+    read = calls(
+        ("list_my_contracts", {}),
+        ("get_installments", {"contract_id": 1}),
+        ("get_cashflow_summary", {}),
+    )
+    seen = []
+    for _ in range(2):
+        run_loop(sessions, start(sessions), [read, *finish()])
+        with sessions.begin() as session:
+            latest = read_latest(session, 7, FakeBackend(), TODAY)
+            rejection = latest["lastRejection"]
+            seen.append((latest["draft"]["status"], rejection and rejection["reason"]))
+            draft = session.scalars(select(Draft).order_by(Draft.id.desc())).first()
+            draft.status = "DONE"
+            draft.sent_at = draft.ended_at = datetime.now(UTC)
+    assert seen == [("READY", "어려워요"), ("READY", None)]  # 다시 짠 안이 끝나면 더 안 보낸다
+
+
 def test_answer_to_unknown_draft_fails(sessions):
     event = ChangeAnswered(contractId=1, changeId=31, assistantDraftId=uuid4(), answer="EXPIRED")
     with sessions.begin() as session, pytest.raises(LookupError):
