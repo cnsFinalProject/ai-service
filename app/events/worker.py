@@ -12,13 +12,16 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from app.clients.fake import FakeBackend
 from app.events.relay import new_producer, publish_pending, send
-from app.schemas.events import ChangeAnswered, RepaymentCheck
+from app.schemas.events import ChangeAnswered, RepaymentCheck, UserWithdrawn
 from app.services.events import check_repayment, is_new, record_answer
+from app.services.settings import forget_user
 
 log = logging.getLogger(__name__)
 
-CHECK, CHECK_RETRY, ANSWERED = "repayment-check", "repayment-check-retry", "change-answered"
-ANSWERED_RETRIES = 3  # 1초 간격, common의 받는 쪽과 같다
+CHECK, CHECK_RETRY = "repayment-check", "repayment-check-retry"
+ANSWERED, WITHDRAWN = "change-answered", "user-withdrawn"
+SCHEMAS = {ANSWERED: ChangeAnswered, WITHDRAWN: UserWithdrawn}
+RETRIES = 3  # 1초 간격, common의 받는 쪽과 같다
 
 
 class EventWorker:
@@ -66,7 +69,7 @@ class EventWorker:
                 "allow.auto.create.topics": True,
             }
         )
-        consumer.subscribe([CHECK, CHECK_RETRY, ANSWERED], on_revoke=self._forget_waiting)
+        consumer.subscribe([CHECK, CHECK_RETRY, *SCHEMAS], on_revoke=self._forget_waiting)
         while not self.stopping.is_set():
             self._resume_due(consumer)
             message = consumer.poll(0.5)
@@ -106,12 +109,12 @@ class EventWorker:
         dead = f"{CHECK if topic == CHECK_RETRY else topic}.DLT"
         try:
             event_id = UUID(dict(message.headers() or [])["eventId"].decode())
-            schema = ChangeAnswered if topic == ANSWERED else RepaymentCheck
+            schema = SCHEMAS.get(topic, RepaymentCheck)
             event = schema.model_validate_json(message.value() or b"")
         except (KeyError, ValueError, AttributeError) as error:
             log.error("%s 형식 오류 → %s: %s", _where(message), dead, type(error).__name__)
             return dead  # 다시 해도 같은 결과라 재시도하지 않는다
-        for attempt in range(1 + (ANSWERED_RETRIES if topic == ANSWERED else 0)):
+        for attempt in range(1 + (RETRIES if topic in SCHEMAS else 0)):
             if attempt and self.stopping.wait(1):
                 break
             try:
@@ -122,12 +125,16 @@ class EventWorker:
                 log.error("%s 처리 실패: %s", _where(message), type(error).__name__)
         return CHECK_RETRY if topic == CHECK else dead
 
-    def _process(self, event_id: UUID, event: RepaymentCheck | ChangeAnswered) -> None:
+    def _process(
+        self, event_id: UUID, event: RepaymentCheck | ChangeAnswered | UserWithdrawn
+    ) -> None:
         with self.sessions.begin() as session:
             if not is_new(session, event_id):
                 return
             if isinstance(event, ChangeAnswered):
                 record_answer(session, event)
+            elif isinstance(event, UserWithdrawn):
+                forget_user(session, event.userId)
             else:
                 check_repayment(session, event, self.get_backend(), self.get_today())
 

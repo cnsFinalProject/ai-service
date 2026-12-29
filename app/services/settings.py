@@ -57,3 +57,9 @@ def turn_off(session: Session, user_id: int) -> None:
         fail(session, run, "STOPPED_BY_USER")
     # 실행을 멈춘 뒤에 지운다. 먼저 지우면 그 사이에 온 답이 기억으로 남는다
     session.execute(delete(Memory).where(Memory.user_id == user_id))
+
+
+def forget_user(session: Session, user_id: int) -> None:
+    """탈퇴한 사람의 설정과 기억을 지운다. 거절 임베딩을 지울지는 미정이라 그대로 둔다."""
+    turn_off(session, user_id)
+    session.execute(delete(Setting).where(Setting.user_id == user_id))

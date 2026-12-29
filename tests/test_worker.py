@@ -11,7 +11,7 @@ from confluent_kafka.admin import AdminClient, NewTopic
 from sqlalchemy import func, select
 
 from app.clients.fake import TODAY, FakeBackend
-from app.db.models import OutboxEvent, ProcessedEvent, ShortfallCheck
+from app.db.models import OutboxEvent, ProcessedEvent, Setting, ShortfallCheck
 from app.events.relay import new_producer, send
 from app.events.worker import EventWorker
 from app.services.settings import turn_on
@@ -46,8 +46,8 @@ def until(check, seconds=20):
 
 @pytest.fixture(scope="module", autouse=True)
 def topics():
-    names = ["repayment-check", "repayment-check-retry", "change-answered", "signal"]
-    names += ["repayment-check.DLT", "change-answered.DLT"]
+    names = ["repayment-check", "repayment-check-retry", "change-answered", "user-withdrawn"]
+    names += ["signal", "repayment-check.DLT", "change-answered.DLT", "user-withdrawn.DLT"]
     admin = AdminClient({"bootstrap.servers": SERVERS})
     missing = set(names) - set(admin.list_topics(timeout=5).topics)
     for future in (
@@ -133,7 +133,15 @@ def test_check_failing_twice_goes_to_dlt(sessions, run_worker):
     assert count(sessions, ProcessedEvent) == 0
 
 
-def test_bad_message_goes_to_dlt(sessions, run_worker):
-    publish("change-answered", "{}", bad := str(uuid4()))
+@pytest.mark.parametrize("topic", ["change-answered", "user-withdrawn"])
+def test_bad_message_goes_to_dlt(sessions, run_worker, topic):
+    publish(topic, "{}", bad := str(uuid4()))
     run_worker(FakeBackend())
-    assert received("change-answered.DLT", bad)
+    assert received(f"{topic}.DLT", bad)
+
+
+def test_withdrawn_user_is_forgotten(sessions, run_worker):
+    run_worker(FakeBackend())
+    assert count(sessions, Setting) == 1
+    publish("user-withdrawn", '{"userId": 7}', str(uuid4()))
+    until(lambda: count(sessions, Setting) == 0)

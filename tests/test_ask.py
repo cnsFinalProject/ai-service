@@ -11,9 +11,10 @@ from app.agent.loop import build_agent
 from app.agent.tools.ask import UNKNOWN
 from app.api.assistant import get_model
 from app.clients.fake import TODAY, FakeBackend
-from app.db.models import OutboxEvent, Question, Run
+from app.db.models import OutboxEvent, Question, Run, Setting
 from app.main import app
 from app.services.cashflow import next_income_date
+from app.services.settings import forget_user
 from tests.test_agent_loop import FakeModel, calls, last_result
 from tests.test_run_api import BASE, READ, backend, client, on  # noqa: F401 - 픽스처
 from tests.test_run_api import run as press
@@ -58,16 +59,20 @@ def test_question_stops_the_run_and_is_shown(on, sessions):  # noqa: F811
     assert checkpoints(sessions) > 0
 
 
-@pytest.mark.parametrize("how", ["stop", "turn_off"])
+@pytest.mark.parametrize("how", ["stop", "turn_off", "withdraw"])
 def test_stopping_deletes_the_waiting_state(on, sessions, how):  # noqa: F811
     replies(READ, ASK_INCOME)
     run_id = press(on).json()["runId"]
     if how == "stop":
         assert on.post(f"{BASE}/runs/{run_id}/stop").status_code == 200
-    else:
+    elif how == "turn_off":
         on.put(f"{BASE}/settings", json={"enabled": False})
+    else:
+        with sessions.begin() as session:
+            forget_user(session, 7)
     assert checkpoints(sessions) == 0
     with sessions() as session:
+        assert (session.scalar(select(Setting)) is None) == (how == "withdraw")
         assert session.scalar(select(Run)).error_code == "STOPPED_BY_USER"
 
 

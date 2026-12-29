@@ -11,13 +11,14 @@ from langchain_core.language_models import BaseChatModel
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.types import Command
 from openai import OpenAIError
+from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.agent.context import AgentContext
 from app.agent.loop import stream_draft
 from app.agent.tools.save import DraftCheckFailed
 from app.clients import BackendError
-from app.db.models import Question, Run
+from app.db.models import Draft, Question, Run
 from app.services.drafts import build_draft
 from app.services.runs import (
     RUN_SECONDS,
@@ -62,7 +63,7 @@ def execute(
         if asked := state.get("__interrupt__"):
             waiting = _wait_for_answer(sessions, run_id, asked[0].value)
             return
-        if state.get("declined") and not state.get("draft"):
+        if state.get("declined"):  # 저장도 같이 불렀으면 거절이 먼저다
             with sessions.begin() as session:
                 if run := lock_running(session, run_id):
                     decline(session, run)
@@ -72,6 +73,9 @@ def execute(
         contracts = context.backend.borrowed_contracts(context.user_id)
         draft = build_draft(context.user_id, state["draft"], contracts, chosen)
         with sessions.begin() as session:
+            # 다시 짜기 버튼과 같은 순서(요청안 → 실행)로 잠근다. 거꾸로면 서로 기다리다 멈춘다
+            base = select(Run.base_draft_id).where(Run.id == run_id).scalar_subquery()
+            session.execute(select(Draft.id).where(Draft.id == base).with_for_update())
             if run := lock_running(session, run_id):
                 run.warnings = state["draft"]["warnings"]
                 succeed(session, run, draft)
