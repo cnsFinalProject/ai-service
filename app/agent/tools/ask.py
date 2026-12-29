@@ -51,12 +51,12 @@ def ask_user(
             return refuse("CONTRACT_REQUIRED", ["같이 미룰 약속의 contract_id를 적는다"])
         lender_id = borrowed_contract(ctx, contract_id)["lenderId"]
         due = _due_in_short_month(ctx)
-        if contract_id not in due or len(due) < 2:
+        if contract_id in ctx.chosen or contract_id not in due or len(due) < 2:
             return refuse("NOTHING_TO_SHARE", ["모자라는 달에 갚을 다른 약속이 아니다"])
         question = {
             "topic": topic,
             "lenderId": lender_id,
-            "text": "다른 약속도 같이 미뤄도 돼요?",
+            "text": "다른 약속도 같이 바꿀까요?",
             "chips": ["같이 미뤄도 돼요", "이 약속만 바꿔요", UNKNOWN],
         }
     memory = ctx.memories.get((question["lenderId"], topic))

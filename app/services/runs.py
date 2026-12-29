@@ -10,15 +10,17 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.errors import AppError
-from app.db.models import Draft, Run, RunContract
+from app.db.models import Draft, DraftItem, Run, RunContract
 from app.services.signals import add_signal
 
 RUN_SECONDS = 60
 # 직접 쓴 답에 섞인 계좌번호 · 전화번호 · 주민번호. LLM에 보내지도 저장하지도 않는다. 날짜는 8자리다
-LONG_NUMBER = re.compile(r"\d(?:-?\d){9,}")
+LONG_NUMBER = re.compile(r"\d(?:[ -]{0,3}\d){9,}")
+# 날짜 옆 금액까지 가리지 않게 먼저 떼어 낸다
+DATE = re.compile(r"((?<![\d-])20\d\d-\d\d-\d\d(?![\d-]))")
 STEPS = [
     "약속 읽기",
-    "남은 회차·변경 요청 횟수 보기",
+    "남은 회차와 변경 요청 횟수 보기",
     "최근 3달 들어온 돈 보기",
     "일정 다시 계산",
     "요청안 정리",
@@ -95,7 +97,27 @@ def working_since(run: Run) -> datetime:
 
 def mask(value: str) -> str:
     """계좌번호처럼 긴 번호는 저장하지도 LLM에 보내지도 않는다."""
-    return LONG_NUMBER.sub("***", value)
+    return "".join(
+        part if DATE.fullmatch(part) else LONG_NUMBER.sub("***", part) for part in DATE.split(value)
+    )
+
+
+def last_reasons(session: Session, user_id: int, chosen: set[int]) -> list[str]:
+    """고른 약속으로 마지막에 보낸 요청안이 거절됐으면 그 이유들."""
+    draft = session.scalar(
+        select(Draft)
+        .where(
+            Draft.user_id == user_id,
+            Draft.status.not_in(["READY", "DISCARDED"]),
+            Draft.items.any(DraftItem.contract_id.in_(chosen)),
+        )
+        .order_by(Draft.id.desc())
+        .limit(1)
+    )
+    if draft is None or draft.status != "REJECTED":
+        return []
+    # 가리지 않고 저장한 옛 이유가 있을 수 있다
+    return [mask(item.answer_reason) for item in draft.items if item.answer_reason]
 
 
 def answer_question(run: Run, question_id: UUID, value: str, remember: bool) -> str:

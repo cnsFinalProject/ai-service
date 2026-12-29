@@ -22,3 +22,5 @@ class AgentContext:
     embedder: Embeddings | None = None
     # 만든 요청안을 사용자가 부탁한 대로 고치는 실행인지
     revising: bool = False
+    # 사용자가 이미 고른 약속. 「다른 약속」으로 다시 묻지 않는다
+    chosen: frozenset[int] = frozenset()

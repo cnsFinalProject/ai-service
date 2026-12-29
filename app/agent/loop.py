@@ -165,13 +165,17 @@ def build_agent(
     )
 
 
-def first_request(shortfall: dict | None, chosen: set[int]) -> dict:
+def first_request(
+    shortfall: dict | None, chosen: set[int], rejected: list[str] | None = None
+) -> dict:
     lacking = (
         f"{shortfall['month']}에 {shortfall['amount']}원이 모자라요."
         if shortfall
         else "들어온 돈을 읽지 못해 얼마가 모자라는지 아직 몰라요."
     )
     request = f"{lacking} 약속 {sorted(chosen)}의 일정을 바꾸는 요청안을 만들어 주세요."
+    if rejected:
+        request += f"\n지난 요청안이 거절된 이유: {json.dumps(rejected, ensure_ascii=False)}"
     return {"messages": [("user", request)]}
 
 

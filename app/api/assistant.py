@@ -37,6 +37,7 @@ from app.services.runs import (
     discard,
     fail,
     find_same_request,
+    last_reasons,
     mask,
     start_run,
 )
@@ -172,11 +173,14 @@ def create_run(
         run = start_run(session, user_id, idempotency_key, chosen, no_shortfall=enough)
         response, run_id = _started(run), run.id
         memories = load_memories(session, user_id)
+        rejected = last_reasons(session, user_id, chosen)
     if not enough:
         # shortcut: 이 서버의 스레드에서 돈다. 서버가 죽으면 이어서 돌지 않고 60초 뒤 TIMEOUT이 된다,
         # 실행이 몰려 스레드가 모자라면 작업 큐로 옮긴다
-        context = AgentContext(user_id, today, backend, memories, sessions, embedder)
-        step = first_request(shortfall, chosen)
+        context = AgentContext(
+            user_id, today, backend, memories, sessions, embedder, chosen=frozenset(chosen)
+        )
+        step = first_request(shortfall, chosen, rejected)
         background.add_task(
             execute, sessions, model, checkpointer, context, run_id, chosen, step, fallback
         )
@@ -208,7 +212,9 @@ def answer_run(
         chosen = {c.contract_id for c in run.contracts}
         response, run_sn = {"status": run.status}, run.id
         revising = run.kind == "REVISE"
-    context = AgentContext(user_id, today, backend, memories, sessions, embedder, revising)
+    context = AgentContext(
+        user_id, today, backend, memories, sessions, embedder, revising, frozenset(chosen)
+    )
     step = Command(resume=answer)
     background.add_task(
         execute, sessions, model, checkpointer, context, run_sn, chosen, step, fallback
@@ -268,7 +274,16 @@ def revise_draft(
         response, run_id = _started(run), run.id
         step = revise_request(draft, text)
         memories = load_memories(session, user_id)
-    context = AgentContext(user_id, today, backend, memories, sessions, embedder, revising=True)
+    context = AgentContext(
+        user_id,
+        today,
+        backend,
+        memories,
+        sessions,
+        embedder,
+        revising=True,
+        chosen=frozenset(chosen),
+    )
     background.add_task(
         execute, sessions, model, checkpointer, context, run_id, chosen, step, fallback
     )

@@ -15,7 +15,7 @@ from app.db.models import OutboxEvent, Question, Run, Setting
 from app.main import app
 from app.services.cashflow import next_income_date
 from app.services.settings import forget_user
-from tests.test_agent_loop import FakeModel, calls, last_result
+from tests.test_agent_loop import FakeModel, calls, finish, last_result
 from tests.test_run_api import BASE, READ, backend, client, on  # noqa: F401 - 픽스처
 from tests.test_run_api import run as press
 
@@ -87,6 +87,7 @@ def test_share_question_needs_another_promise_in_the_short_month(on, backend):  
     replies(ASK_SHARE)
     press(on)
     question = on.get(f"{BASE}/runs/latest").json()["question"]
+    assert question["text"] == "다른 약속도 같이 바꿀까요?"
     assert question["chips"] == ["같이 미뤄도 돼요", "이 약속만 바꿔요", UNKNOWN]
 
 
@@ -125,3 +126,10 @@ def test_next_income_date_follows_the_largest_income():
     assert guess("2027-01-31", date(2027, 2, 21)) == date(2027, 2, 28)
     assert guess("2026-12-05", date(2026, 12, 5)) == date(2027, 1, 5)
     assert next_income_date([], date(2027, 2, 21)) is None
+
+
+def test_share_question_is_not_asked_about_a_chosen_promise(on, backend):  # noqa: F811
+    with_second_contract(backend)
+    replies(READ, ASK_SHARE, *finish())
+    press(on, 1, 2)
+    assert on.get(f"{BASE}/runs/latest").json()["question"] is None
