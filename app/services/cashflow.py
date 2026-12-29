@@ -48,7 +48,7 @@ def monthly_income(transactions: Iterable[dict], months: list[str]) -> dict[str,
 
 
 def next_income_date(transactions: Iterable[dict], today: date) -> date | None:
-    """가장 컸던 입금과 같은 날짜로 오늘 뒤에 처음 오는 날. 질문의 보기로만 쓴다."""
+    """가장 컸던 입금과 같은 날짜로 오늘 뒤에 처음 오는 날. 어림한 날이다."""
     biggest = max(incomes(transactions), key=lambda i: (i["amount"], i["date"]), default=None)
     if biggest is None:
         return None

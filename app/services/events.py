@@ -75,7 +75,7 @@ def check_repayment(
 
 
 def record_answer(session: Session, event: ChangeAnswered) -> None:
-    """거절 · 만료를 요청안에 적는다. 다시 짜는 것은 사용자가 버튼을 누를 때만 한다."""
+    """보낸 요청안의 소식을 적는다. 다시 짜는 것은 사용자가 버튼을 누를 때만 한다."""
     draft = session.scalar(
         select(Draft).where(Draft.draft_id == event.assistantDraftId).with_for_update()
     )
@@ -85,6 +85,21 @@ def record_answer(session: Session, event: ChangeAnswered) -> None:
     if item is None:
         raise LookupError("요청안에 없는 약속의 답이다")
     now = datetime.now(UTC)
+    if event.answer == "WITHDRAWN":
+        # 취소한 뒤 다시 보냈으면 changeId가 달라 늦게 온 옛 취소는 지나친다
+        if item.change_id == event.changeId and draft.status == "SENT":
+            item.change_id = None
+            if all(i.change_id is None for i in draft.items):
+                draft.status, draft.sent_at = "READY", None
+        return
+    if event.answer in ("SENT", "APPLIED"):
+        if draft.status in ("READY", "SENT"):
+            item.change_id = event.changeId
+            draft.sent_at = draft.sent_at or now
+            draft.status = "SENT"
+            if event.answer == "APPLIED":
+                draft.status, draft.ended_at = "DONE", now
+        return
     item.change_id = event.changeId
     item.answer = event.answer
     item.answer_reason = mask(event.reason) if event.answer == "REJECTED" and event.reason else None

@@ -93,16 +93,20 @@ def get_embedder() -> Embeddings:
 @lru_cache
 def get_backend() -> FakeBackend | HttpBackend:
     settings = get_settings()
-    if not settings.service_token:
-        logger.warning("SERVICE_TOKEN이 없어 가짜 약속 데이터로 돈다")
+    if settings.fake_data:
+        logger.warning("FAKE_DATA=true라 가짜 약속 데이터로 돈다")
         return RetryingReads(FakeBackend())
+    if not settings.service_token:
+        raise RuntimeError(
+            "SERVICE_TOKEN을 넣어야 한다 (로컬에서 가짜 데이터로 돌리려면 FAKE_DATA=true)"
+        )
     return RetryingReads(
         HttpBackend(settings.contract_base_url, settings.trade_base_url, settings.service_token)
     )
 
 
 def get_today() -> date:
-    if not get_settings().service_token:
+    if get_settings().fake_data:
         return TODAY
     return datetime.now(ZoneInfo("Asia/Seoul")).date()
 

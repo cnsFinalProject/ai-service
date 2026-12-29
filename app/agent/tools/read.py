@@ -3,8 +3,13 @@
 from langchain.tools import ToolRuntime, tool
 
 from app.agent.context import AgentContext
-from app.clients import BackendError
-from app.services.cashflow import read_cashflow, remaining
+from app.clients import BackendError, try_read
+from app.services.cashflow import (
+    next_income_date,
+    read_cashflow,
+    read_transactions,
+    remaining,
+)
 
 INSTALLMENT_FIELDS = ("label", "due", "amount", "paidAmount", "pendingAmount", "status")
 
@@ -42,6 +47,9 @@ def get_installments(contract_id: int, runtime: ToolRuntime[AgentContext]) -> di
 
 @tool
 def get_cashflow_summary(runtime: ToolRuntime[AgentContext]) -> dict:
-    """지금 잔액과 최근 3달의 월별 입금 합계를 본다."""
+    """지금 잔액, 최근 3달의 월별 입금 합계, 다음 돈이 들어올 날(nextIncomeDate)을 본다."""
     ctx = runtime.context
-    return read_cashflow(ctx.backend, ctx.user_id, ctx.today)
+    cashflow = read_cashflow(ctx.backend, ctx.user_id, ctx.today)
+    seen = try_read([], read_transactions, ctx.backend, ctx.user_id, ctx.today)
+    expected = next_income_date(seen, ctx.today)
+    return {**cashflow, "nextIncomeDate": expected and expected.isoformat()}

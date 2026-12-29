@@ -79,6 +79,7 @@ def test_loop_reads_then_saves():
     assert results[2] == {
         "balance": 70000,
         "monthlyIn": {"2026-11": 200000, "2026-12": 210000, "2027-01": 190000},
+        "nextIncomeDate": "2027-03-05",
     }
     assert results[-1] == {"ok": True}
     item = result["draft"]["items"][0]
@@ -112,6 +113,17 @@ def test_backend_failure_goes_back_to_model():
     result, results = run(calls(("get_cashflow_summary", {})), *finish(), backend=DownBackend())
     assert results[0] == {"ok": False, "code": "UPSTREAM_UNAVAILABLE", "retryable": True}
     assert result["draft"]
+
+
+def test_cashflow_tells_the_next_income_date():
+    _, results = run(calls(("get_cashflow_summary", {})), *finish())
+    assert results[0]["nextIncomeDate"] == "2027-03-05"
+
+    backend = FakeBackend()
+    backend.transactions = {7: []}
+    _, results = run(calls(("get_cashflow_summary", {})), *finish(), backend=backend)
+    assert results[0]["nextIncomeDate"] is None
+    assert "balance" in results[0]
 
 
 def test_same_call_twice_is_blocked():
