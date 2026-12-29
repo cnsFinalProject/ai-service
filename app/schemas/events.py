@@ -22,3 +22,9 @@ class ChangeAnswered(BaseModel):
     assistantDraftId: UUID
     answer: Literal["REJECTED", "EXPIRED"]
     reason: str | None = None
+
+
+class UserWithdrawn(BaseModel):
+    """user → ai, 탈퇴함 (EVT-13)."""
+
+    userId: int
