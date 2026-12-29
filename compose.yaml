@@ -1,7 +1,7 @@
-# 로컬 개발용 ai 전용 DB (PostgreSQL 16 + pgvector)
+# 로컬 개발용 ai 전용 DB (PostgreSQL 17 + pgvector)
 services:
   ai-db:
-    image: pgvector/pgvector:pg16
+    image: pgvector/pgvector:pg17
     environment:
       POSTGRES_USER: ai
       POSTGRES_PASSWORD: ai
@@ -9,7 +9,7 @@ services:
     ports:
       - "5433:5432"
     volumes:
-      - ai-db-data:/var/lib/postgresql/data
+      - ai-db-data-17:/var/lib/postgresql/data
 
 volumes:
-  ai-db-data:
+  ai-db-data-17:

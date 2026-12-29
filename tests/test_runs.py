@@ -15,7 +15,7 @@ from app.clients.fake import FakeBackend
 from app.core.errors import AppError
 from app.db.models import OutboxEvent, Run
 from app.services.drafts import build_draft, change_request
-from app.services.runs import fail, find_same_request, lock_running, start_run
+from app.services.runs import fail, find_same_request, lock_running, mask, start_run
 from tests.test_agent_loop import POSTPONE_LATE, TEXT, FakeModel, calls, finish, save
 
 TODAY = date(2027, 2, 21)
@@ -231,3 +231,20 @@ def test_split_again_keeps_the_other_labels():
     assert kind == "SPLIT"
     # 갚는 날 순서. 나눈 2-1만 이름이 바뀐다
     assert [r["label"] for r in rows] == ["2-1-1", "2-2", "2-1-2", "10"]
+
+
+@pytest.mark.parametrize(
+    ("written", "stored"),
+    [
+        ("110-1234-567890으로 줘요", "***으로 줘요"),
+        ("110 123 456789로 줘요", "***로 줘요"),
+        ("010 1234 5678", "***"),
+        ("900101 - 1234567", "***"),
+        ("1234-56-78-901234", "***"),
+        ("2027-03-05 100000원", "2027-03-05 100000원"),
+        ("100000원 2027-03-05", "100000원 2027-03-05"),
+        ("100000 2027-03-05", "100000 2027-03-05"),
+    ],
+)
+def test_mask_hides_long_numbers_but_keeps_dates(written, stored):
+    assert mask(written) == stored

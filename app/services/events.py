@@ -11,6 +11,7 @@ from app.clients.fake import FakeBackend
 from app.db.models import Draft, OutboxEvent, ProcessedEvent, ShortfallCheck
 from app.schemas.events import ChangeAnswered, RepaymentCheck
 from app.services.cashflow import check_due_date
+from app.services.runs import mask
 from app.services.settings import get_setting
 from app.services.signals import add_signal
 
@@ -86,7 +87,7 @@ def record_answer(session: Session, event: ChangeAnswered) -> None:
     now = datetime.now(UTC)
     item.change_id = event.changeId
     item.answer = event.answer
-    item.answer_reason = event.reason if event.answer == "REJECTED" else None
+    item.answer_reason = mask(event.reason) if event.answer == "REJECTED" and event.reason else None
     item.answered_at = now
     if draft.status in ("READY", "SENT"):
         draft.status = "REJECTED"

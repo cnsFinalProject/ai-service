@@ -168,3 +168,18 @@ def test_late_event_keeps_its_created_time(sessions, monkeypatch):
     monkeypatch.setattr(relay, "send", lambda *args: sent.append(args[-1]))
     relay.publish_pending(sessions, None)
     assert sent == [int(night.timestamp() * 1000)]
+
+
+def test_rejection_reason_is_stored_masked(sessions, helper_on, draft_id):
+    event = ChangeAnswered(
+        contractId=1,
+        changeId=31,
+        assistantDraftId=draft_id,
+        answer="REJECTED",
+        reason="110-1234-567890으로 바로 줘요",
+    )
+    with sessions.begin() as session:
+        record_answer(session, event)
+    with sessions() as session:
+        latest = read_latest(session, 7, FakeBackend(), TODAY)
+    assert latest["lastRejection"]["reason"] == "***으로 바로 줘요"

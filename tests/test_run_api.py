@@ -13,7 +13,9 @@ from app.clients.fake import FakeBackend
 from app.db.models import Draft, OutboxEvent, Run, Setting
 from app.db.session import get_checkpointer, get_sessions
 from app.main import app
+from app.schemas.events import ChangeAnswered
 from app.services.cashflow import short_contracts
+from app.services.events import record_answer
 from tests.test_agent_loop import POSTPONE_LATE, TEXT, FakeModel, calls, finish, save, schedule
 from tests.test_runs import start
 
@@ -330,3 +332,35 @@ def test_same_day_dues_share_the_shortfall():
         1: {"date": "2027-02-28", "needed": 80, "balance": 40, "lacking": 10},
         2: {"date": "2027-02-28", "needed": 80, "balance": 40, "lacking": 30},
     }
+
+
+def test_next_run_is_told_why_the_last_draft_was_rejected(on, sessions, monkeypatch):
+    asked = []
+    generate = FakeModel._generate
+
+    def spy(self, messages, *args, **kwargs):
+        asked.append([m.content for m in messages if m.type == "human"])
+        return generate(self, messages, *args, **kwargs)
+
+    monkeypatch.setattr(FakeModel, "_generate", spy)
+    run(on)
+    assert "거절" not in asked[0][0]
+
+    draft_id = on.get(f"{BASE}/runs/latest").json()["draft"]["draftId"]
+    event = ChangeAnswered(
+        contractId=1,
+        changeId=31,
+        assistantDraftId=draft_id,
+        answer="REJECTED",
+        reason="3/5는 어려워요",
+    )
+    with sessions.begin() as session:
+        record_answer(session, event)
+    asked.clear()
+    run(on)
+    assert "3/5는 어려워요" in asked[0][0]
+
+    # 다시 짠 안을 보내지 않고 또 부탁해도 거절 이유는 남아 있다
+    asked.clear()
+    run(on)
+    assert "3/5는 어려워요" in asked[0][0]
