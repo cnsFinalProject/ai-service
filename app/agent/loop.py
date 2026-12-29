@@ -200,7 +200,8 @@ def stream_draft(
     """루프를 돌리며 단계마다 지금까지의 상태를 내보낸다. 저장된 요청안은 마지막 상태의 draft.
 
     step은 first_request · revise_request이거나, 멈춘 곳에서 이어 가는 Command(resume=답)이다.
-    사용자에게 물었으면 마지막 상태의 __interrupt__에 질문이 있고, 루프는 checkpointer에 남는다.
+    사용자에게 물었으면 어느 한 상태의 __interrupt__에 질문이 있고(마지막이 아닐 수 있다),
+    루프는 checkpointer에 남는다.
     """
     yield from build_agent(model, checkpointer, fallback, context.revising).stream(
         step,
