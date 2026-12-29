@@ -5,7 +5,7 @@ from uuid import uuid4
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import func, select, text
+from sqlalchemy import event, func, select, text
 
 from app.api.assistant import get_backend, get_embedder, get_model
 from app.clients import BackendError
@@ -219,14 +219,43 @@ def test_revise_never_changes_the_total(on, sessions):
     assert [d[0] for d in drafts(sessions)] == ["READY"]  # 고치다 실패하면 이전 것이 남는다
 
 
-def test_revise_declines_a_reduction(on, sessions):
-    _, base = revise(on, calls(("decline_request", {})), text="총액을 줄여 줘")
+@pytest.mark.parametrize("also_saved", [False, True])
+def test_revise_declines_a_reduction(on, sessions, also_saved):
+    replies = [calls(("decline_request", {}))]
+    if also_saved:  # 모델이 저장과 거절을 한 번에 불러도 거절이 먼저다
+        simulated, both = finish()
+        both.tool_calls += replies[0].tool_calls
+        replies = [simulated, both]
+    _, base = revise(on, *replies, text="총액을 줄여 줘")
     view = on.get(f"{BASE}/runs/latest").json()
     assert (view["run"]["status"], view["run"]["errorCode"]) == ("SUCCEEDED", None)
     assert view["run"]["warnings"] == [{"code": "REVISE_DECLINED"}]
     assert (view["draft"]["draftId"], view["draft"]["status"]) == (base, "READY")
     with sessions() as session:
         assert session.scalar(select(func.count(OutboxEvent.id))) == 1  # 첫 요청안 것만
+
+
+def test_draft_is_locked_before_the_run(on, sessions):
+    """다시 짜기 버튼과 실행 마무리가 같은 순서로 잠가야 서로 기다리다 멈추지 않는다."""
+    engine, locked = sessions.kw["bind"], [[]]
+
+    def committed(conn):
+        locked.append([])
+
+    def executed(conn, cursor, statement, *_):
+        if "FOR UPDATE" in statement:
+            locked[-1].append(statement.split("FROM ")[1].split()[0])
+
+    event.listen(engine, "commit", committed)
+    event.listen(engine, "before_cursor_execute", executed)
+    try:
+        revise(on, *finish())
+    finally:
+        event.remove(engine, "commit", committed)
+        event.remove(engine, "before_cursor_execute", executed)
+    draft, run = Draft.__tablename__, Run.__tablename__
+    both = [tables for tables in locked if {draft, run} <= set(tables)]
+    assert both and all(tables.index(draft) < tables.index(run) for tables in both)
 
 
 def test_revise_refuses(on, backend, sessions):
