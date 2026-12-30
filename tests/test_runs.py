@@ -23,7 +23,9 @@ TODAY = date(2027, 2, 21)
 
 def start(sessions, key=None, no_shortfall=False, contract_ids=frozenset({1})) -> int:
     with sessions.begin() as session:
-        run = start_run(session, 7, key or uuid4(), set(contract_ids), no_shortfall)
+        run = start_run(
+            session, 7, key or uuid4(), set(contract_ids), no_shortfall, FakeBackend(), TODAY
+        )
         session.flush()
         return run.id
 

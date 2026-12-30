@@ -1,19 +1,24 @@
 """실행 기록(tb_asst_excn_t)의 시작 · 진행 · 끝. 커밋은 부르는 쪽이 한다."""
 
 import re
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from uuid import UUID
+from zoneinfo import ZoneInfo
 
 from langgraph.checkpoint.postgres import PostgresSaver
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.clients import BackendError
+from app.clients.fake import FakeBackend
 from app.core.errors import AppError
 from app.db.models import Draft, DraftItem, Run, RunContract
+from app.services.cashflow import read_dues
 from app.services.signals import add_signal
 
 RUN_SECONDS = 60
+ANSWER_HOURS = 24
 # 직접 쓴 답에 섞인 계좌번호 · 전화번호 · 주민번호. LLM에 보내지도 저장하지도 않는다. 날짜는 8자리다
 LONG_NUMBER = re.compile(r"\d(?:[ -]{0,3}\d){9,}")
 # 날짜 옆 금액까지 가리지 않게 먼저 떼어 낸다
@@ -52,11 +57,13 @@ def start_run(
     key: UUID,
     contract_ids: set[int],
     no_shortfall: bool,
+    backend: FakeBackend,
+    today: date,
     base_draft_id: int | None = None,
     revise_text: str | None = None,
 ) -> Run:
     """실행 한 줄과 체크한 약속을 넣는다. 모자람이 없으면 LLM 없이 바로 끝난 실행이 된다."""
-    expire_runs(session, user_id)
+    expire_runs(session, user_id, backend, today)
     run = Run(
         user_id=user_id,
         kind="REVISE" if base_draft_id else "CREATE",
@@ -171,11 +178,36 @@ def _end(session: Session, run: Run, status: str) -> None:
     PostgresSaver(connection).delete_thread(str(run.run_id))
 
 
-def expire_runs(session: Session, user_id: int) -> None:
-    """60초가 지난 실행을 TIMEOUT으로 끝낸다. 서버가 죽어 남은 줄이 다음 실행을 막지 않게 한다."""
+def expire_runs(session: Session, user_id: int, backend: FakeBackend, today: date) -> None:
+    """60초가 지난 실행과 답이 오지 않는 실행을 TIMEOUT으로 끝낸다. 남은 줄이 다음 실행을 막지 않게 한다."""
     limit = datetime.now(UTC) - timedelta(seconds=RUN_SECONDS)
-    running = select(Run).where(Run.user_id == user_id, Run.status == "RUNNING").with_for_update()
-    for run in session.scalars(running):
-        if working_since(run) < limit:
+    active = (
+        select(Run)
+        .where(Run.user_id == user_id, Run.status.in_(("RUNNING", "NEEDS_USER")))
+        .with_for_update()
+    )
+    for run in session.scalars(active):
+        if run.status == "NEEDS_USER":
+            if _answer_is_late(run, backend, today):
+                # 답하지 않은 사람에게 실패 알림까지 보내지는 않는다
+                _end(session, run, "FAILED")
+                run.error_code = "TIMEOUT"
+        elif working_since(run) < limit:
             fail(session, run, "TIMEOUT")
     session.flush()
+
+
+def _answer_is_late(run: Run, backend: FakeBackend, today: date) -> bool:
+    """24시간 동안 답이 없거나, 기다리는 사이에 체크한 약속의 갚는 날이 지났다."""
+    asked_at = run.questions[-1].asked_at
+    if datetime.now(UTC) - asked_at >= timedelta(hours=ANSWER_HOURS):
+        return True
+    asked = asked_at.astimezone(ZoneInfo("Asia/Seoul")).date()
+    if asked >= today:
+        return False
+    mine = {contract.contract_id for contract in run.contracts}
+    try:
+        dues, _ = read_dues(backend, run.user_id)
+    except BackendError:  # 못 읽으면 24시간만 본다
+        return False
+    return any(cid in mine and str(asked) <= due < str(today) for due, cid, _ in dues)

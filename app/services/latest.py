@@ -37,7 +37,7 @@ def read_latest(session: Session, user_id: int, backend: FakeBackend, today: dat
     }
     if not view["assistantEnabled"]:
         return view  # 동의 전에는 약속 · 잔액 · 거래내역을 읽지 않는다
-    expire_runs(session, user_id)
+    expire_runs(session, user_id, backend, today)
     if run := _newest(session, Run, user_id):
         view["run"] = _run(run)
         if run.status == "NEEDS_USER":
