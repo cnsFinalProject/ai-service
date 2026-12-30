@@ -1,11 +1,11 @@
 """도우미 켜기 · 끄기(tb_asst_stng_m). 커밋은 부르는 쪽이 한다."""
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, or_, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
 from app.core.errors import AppError
-from app.db.models import Memory, Run, Setting
+from app.db.models import Memory, Rejection, Run, Setting
 from app.services.runs import fail
 
 
@@ -60,6 +60,8 @@ def turn_off(session: Session, user_id: int) -> None:
 
 
 def forget_user(session: Session, user_id: int) -> None:
-    """탈퇴한 사람의 설정과 기억을 지운다. 거절 임베딩을 지울지는 미정이라 그대로 둔다."""
+    """탈퇴한 사람의 설정·기억과, 그 사람이 빌리거나 빌려준 쪽인 거절 문장을 지운다."""
     turn_off(session, user_id)
     session.execute(delete(Setting).where(Setting.user_id == user_id))
+    mine = or_(Rejection.borrower_id == user_id, Rejection.lender_id == user_id)
+    session.execute(delete(Rejection).where(mine))
