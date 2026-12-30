@@ -183,3 +183,35 @@ def test_rejection_reason_is_stored_masked(sessions, helper_on, draft_id):
     with sessions() as session:
         latest = read_latest(session, 7, FakeBackend(), TODAY)
     assert latest["lastRejection"]["reason"] == "***으로 바로 줘요"
+
+
+def _tell(sessions, draft_id, answer, change_id=31, **more):
+    with sessions.begin() as session:
+        event = ChangeAnswered(
+            contractId=1, changeId=change_id, assistantDraftId=draft_id, answer=answer, **more
+        )
+        record_answer(session, event)
+    with sessions() as session:
+        draft = session.scalars(select(Draft).where(Draft.draft_id == draft_id)).one()
+        return draft.status, draft.items[0].change_id, draft.sent_at, draft.ended_at
+
+
+def test_sent_then_applied_closes_the_draft(sessions, helper_on, draft_id):
+    status, change_id, sent_at, ended_at = _tell(sessions, draft_id, "SENT")
+    assert (status, change_id, ended_at) == ("SENT", 31, None) and sent_at
+    status, _, applied_sent_at, ended_at = _tell(sessions, draft_id, "APPLIED")
+    assert status == "DONE" and ended_at and applied_sent_at == sent_at
+    # 늦게 온 보냄 소식이 끝난 요청안을 되살리지 않는다
+    assert _tell(sessions, draft_id, "SENT")[0] == "DONE"
+
+
+def test_withdrawn_draft_can_be_sent_again(sessions, helper_on, draft_id):
+    _tell(sessions, draft_id, "SENT")
+    assert _tell(sessions, draft_id, "WITHDRAWN") == ("READY", None, None, None)
+    _tell(sessions, draft_id, "SENT", change_id=32)
+    # 앞서 취소한 요청의 소식이 또 와도 다시 보낸 요청은 그대로다
+    assert _tell(sessions, draft_id, "WITHDRAWN")[:2] == ("SENT", 32)
+
+
+def test_rejection_with_a_reason_code_is_accepted(sessions, helper_on, draft_id):
+    assert _tell(sessions, draft_id, "REJECTED", reasonCode="DATE")[0] == "REJECTED"

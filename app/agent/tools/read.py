@@ -42,6 +42,17 @@ def get_installments(contract_id: int, runtime: ToolRuntime[AgentContext]) -> di
 
 @tool
 def get_cashflow_summary(runtime: ToolRuntime[AgentContext]) -> dict:
-    """지금 잔액과 최근 3달의 월별 입금 합계를 본다."""
+    """지금 잔액, 최근 3달의 월별 입금 합계, 다음 돈이 들어올 것 같은 날(nextIncomeDate)을 본다.
+
+    사용자가 기억해 달라고 한 입금일이 있으면 rememberedIncomeDate로 같이 준다
+    (answer = 답, remembered = 그 답을 한 날).
+    """
     ctx = runtime.context
-    return read_cashflow(ctx.backend, ctx.user_id, ctx.today)
+    summary = read_cashflow(ctx.backend, ctx.user_id, ctx.today)
+    memory = ctx.memories.get((None, "NEXT_INCOME_DATE"))
+    if memory and not memory.is_past(ctx.today):
+        summary["rememberedIncomeDate"] = {
+            "remembered": str(memory.since),
+            "answer": memory.value,
+        }
+    return summary

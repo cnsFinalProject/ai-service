@@ -8,6 +8,9 @@ from sqlalchemy.orm import sessionmaker
 
 from app.db.session import create_checkpoint_tables
 
+# 테스트는 날짜와 약속이 정해진 가짜 데이터로 돈다
+os.environ["FAKE_DATA"] = "true"
+
 
 @contextmanager
 def clean_database(url: str):

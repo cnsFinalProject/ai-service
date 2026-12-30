@@ -16,6 +16,7 @@ from app.agent.tools.save import DraftCheckFailed, save_draft
 from app.agent.tools.simulate import simulate_schedule
 from app.clients import BackendError
 from app.clients.fake import LIMITS, FakeBackend
+from app.services.memories import Remembered
 
 CALL_NO = count()
 TEXT = {"contract_id": 1, "reason": "2월에 들어올 돈이 모자라요", "message": "부탁드려요"}
@@ -57,8 +58,13 @@ def finish() -> list[AIMessage]:
     return [simulated, save(simulated)]
 
 
-def run(*replies: AIMessage, backend: FakeBackend | None = None, user_id: int = 7):
-    context = AgentContext(user_id, date(2027, 2, 21), backend or FakeBackend())
+def run(
+    *replies: AIMessage,
+    backend: FakeBackend | None = None,
+    user_id: int = 7,
+    memories: dict | None = None,
+):
+    context = AgentContext(user_id, date(2027, 2, 21), backend or FakeBackend(), memories or {})
     result = build_agent(FakeModel(messages=iter(replies))).invoke(
         {"messages": [("user", "요청안 만들어 줘요")]}, context=context
     )
@@ -79,6 +85,7 @@ def test_loop_reads_then_saves():
     assert results[2] == {
         "balance": 70000,
         "monthlyIn": {"2026-11": 200000, "2026-12": 210000, "2027-01": 190000},
+        "nextIncomeDate": "2027-03-05",
     }
     assert results[-1] == {"ok": True}
     item = result["draft"]["items"][0]
@@ -112,6 +119,42 @@ def test_backend_failure_goes_back_to_model():
     result, results = run(calls(("get_cashflow_summary", {})), *finish(), backend=DownBackend())
     assert results[0] == {"ok": False, "code": "UPSTREAM_UNAVAILABLE", "retryable": True}
     assert result["draft"]
+
+
+def test_cashflow_tells_the_next_income_date():
+    _, results = run(calls(("get_cashflow_summary", {})), *finish())
+    assert results[0]["nextIncomeDate"] == "2027-03-05"
+
+    backend = FakeBackend()
+    backend.transactions = {7: []}
+    _, results = run(calls(("get_cashflow_summary", {})), *finish(), backend=backend)
+    assert results[0]["nextIncomeDate"] is None
+    assert "balance" in results[0]
+
+
+def test_cashflow_reads_transactions_once():
+    class CountingBackend(FakeBackend):
+        reads = 0
+
+        def transactions_page(self, user_id, start, end, cursor=None):
+            self.reads += cursor is None
+            return super().transactions_page(user_id, start, end, cursor)
+
+    without, summary = CountingBackend(), CountingBackend()
+    run(*finish(), backend=without)
+    run(calls(("get_cashflow_summary", {})), *finish(), backend=summary)
+    assert summary.reads - without.reads == 1
+
+
+@pytest.mark.parametrize(
+    ("value", "shown"), [("3/7", True), ("2/10", False), ("2027-02-10", False)]
+)
+def test_cashflow_tells_the_remembered_income_date(value, shown):
+    """답한 날도 같이 주고, 지난 날짜를 기억한 답은 넘기지 않는다."""
+    memories = {(None, "NEXT_INCOME_DATE"): Remembered(value, date(2027, 2, 1))}
+    _, results = run(calls(("get_cashflow_summary", {})), *finish(), memories=memories)
+    expected = {"remembered": "2027-02-01", "answer": value} if shown else None
+    assert results[0].get("rememberedIncomeDate") == expected
 
 
 def test_same_call_twice_is_blocked():

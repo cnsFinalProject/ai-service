@@ -15,12 +15,17 @@ class RepaymentCheck(BaseModel):
 
 
 class ChangeAnswered(BaseModel):
-    """contract → ai, 도우미가 만든 변경 요청이 거절 · 만료됨 (EVT-07)."""
+    """contract → ai, 도우미가 만든 변경 요청의 소식 (EVT-07).
+
+    보냄 SENT · 취소 WITHDRAWN · 반영 완료 APPLIED는 약속마다 하나씩 온다.
+    거절 REJECTED · 만료 EXPIRED는 묶음을 끝나게 한 약속 것만 온다.
+    """
 
     contractId: int
     changeId: int
     assistantDraftId: UUID
-    answer: Literal["REJECTED", "EXPIRED"]
+    answer: Literal["SENT", "WITHDRAWN", "APPLIED", "REJECTED", "EXPIRED"]
+    reasonCode: Literal["MORE_INSTALLMENTS", "DATE", "AMOUNT", "OTHER"] | None = None
     reason: str | None = None
 
 

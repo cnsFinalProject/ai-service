@@ -14,6 +14,7 @@ from app.clients.fake import FakeBackend
 from app.core.errors import AppError
 from app.db.models import Memory, Question
 
+FULL_DAY = re.compile(r"(\d{4})\s*[-/.년]\s*(\d{1,2})\s*[-/.월]\s*(\d{1,2})")
 MONTH_DAY = re.compile(r"(\d{1,2})\s*[/월]\s*(\d{1,2})")
 
 
@@ -23,13 +24,14 @@ class Remembered:
     since: date
 
     def is_past(self, today: date) -> bool:
-        """「3/5」처럼 날짜를 기억한 답인데 그날이 지났는지. 기억한 날 뒤로 처음 오는 그 날짜로 본다."""
-        # shortcut: 「3/5」·「3월 5일」만 알아본다, 다른 모양이 쌓이면 답을 날짜로 받는다
-        found = MONTH_DAY.search(self.value)
+        """날짜를 기억한 답인데 그날이 지났는지. 연도가 없으면 기억한 날 뒤로 처음 오는 그 날짜로 본다."""
+        # shortcut: 「2027-03-05」·「3/5」·「3월 5일」만 알아본다, 다른 모양이 쌓이면 답을 날짜로 받는다
+        found = FULL_DAY.search(self.value) or MONTH_DAY.search(self.value)
         if not found:
             return False
-        month, day = map(int, found.groups())
-        year = self.since.year + ((month, day) < (self.since.month, self.since.day))
+        *years, month, day = map(int, found.groups())
+        next_year = (month, day) < (self.since.month, self.since.day)
+        year = years[0] if years else self.since.year + next_year
         try:
             return date(year, month, day) < today
         except ValueError:  # 2/30처럼 없는 날짜

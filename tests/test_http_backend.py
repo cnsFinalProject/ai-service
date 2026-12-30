@@ -121,13 +121,23 @@ def test_save_is_sent_back_when_contract_refuses():
     assert answers == []
 
 
-@pytest.mark.parametrize("token", ["", "test-token"])
-def test_service_token_turns_on_the_real_connection(monkeypatch, token):
+@pytest.mark.parametrize("fake", [True, False])
+def test_fake_data_is_used_only_when_asked(monkeypatch, fake):
     settings = SimpleNamespace(
-        service_token=token, contract_base_url="http://contract", trade_base_url="http://trade"
+        fake_data=fake,
+        service_token="test-token",
+        contract_base_url="http://contract",
+        trade_base_url="http://trade",
     )
     monkeypatch.setattr(assistant, "get_settings", lambda: settings)
     client = assistant.get_backend.__wrapped__()._client
-    assert type(client) is (HttpBackend if token else FakeBackend)
+    assert type(client) is (FakeBackend if fake else HttpBackend)
     now = datetime.now(ZoneInfo("Asia/Seoul")).date()
-    assert assistant.get_today() == (now if token else TODAY)
+    assert assistant.get_today() == (TODAY if fake else now)
+
+
+def test_missing_service_token_never_shows_fake_promises(monkeypatch):
+    settings = SimpleNamespace(fake_data=False, service_token="")
+    monkeypatch.setattr(assistant, "get_settings", lambda: settings)
+    with pytest.raises(RuntimeError, match="SERVICE_TOKEN"):
+        assistant.get_backend.__wrapped__()
