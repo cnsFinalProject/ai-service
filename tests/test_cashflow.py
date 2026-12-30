@@ -1,5 +1,7 @@
 from datetime import date
 
+import pytest
+
 from app.clients.fake import FakeBackend
 from app.services.cashflow import first_shortfall, read_cashflow, read_dues, remaining
 
@@ -62,6 +64,32 @@ def test_month_end_income_stays_at_month_end():
     month_end = CASHFLOW | {"nextIncomeDate": "2027-02-28"}
     assert first_shortfall(month_end, [("2027-03-30", 1, 270001)], TODAY)["amount"] == 1
     assert first_shortfall(month_end, [("2027-03-31", 1, 470000)], TODAY) is None
+
+
+@pytest.mark.parametrize(
+    ("days", "today", "income_day"),
+    [
+        # 30일에 받는 돈은 2월에 2/28이어도 3월에는 30일이다
+        (("2026-10-30", "2026-11-30", "2026-12-30", "2027-01-30"), date(2027, 1, 31), 30),
+        (("2026-12-30", "2027-01-30", "2027-02-28"), date(2027, 3, 1), 30),
+        (("2026-11-30", "2026-12-31", "2027-01-31"), date(2027, 2, 1), 31),
+        # 1일에 받을 돈을 12/31에 당겨 받아도 말일이 아니다
+        (("2026-12-01", "2026-12-31", "2027-02-01"), date(2027, 3, 2), 1),
+    ],
+)
+def test_income_day_keeps_the_original_day(days, today, income_day):
+    backend = FakeBackend()
+    backend.balance[1] = 70000
+    backend.transactions[1] = [
+        {"direction": "IN", "date": d, "amount": 200000, "isBarobaro": False} for d in days
+    ]
+    assert read_cashflow(backend, 1, today)["incomeDay"] == income_day
+
+
+def test_income_on_the_30th_counts_on_march_30th():
+    cashflow = CASHFLOW | {"nextIncomeDate": "2027-02-28", "incomeDay": 30}
+    assert first_shortfall(cashflow, [("2027-03-29", 1, 270001)], TODAY)["amount"] == 1
+    assert first_shortfall(cashflow, [("2027-03-30", 1, 470000)], TODAY) is None
 
 
 def test_worst_day_of_the_first_short_month():
