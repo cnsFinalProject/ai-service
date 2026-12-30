@@ -48,7 +48,7 @@ def test_question_stops_the_run_and_is_shown(on, sessions):  # noqa: F811
     question = view["question"]
     assert question["topic"] == "NEXT_INCOME_DATE"
     assert question["text"] == "다음 돈은 언제 들어와요?"
-    assert question["chips"] == ["3/5", UNKNOWN]
+    assert question["chips"] == ["3/5 월급", UNKNOWN]
     assert {"date": "2026-12-05", "amount": 210000} in question["recentIncome"]
     with sessions() as session:
         [saved] = session.scalars(select(Question))
@@ -115,19 +115,41 @@ def test_second_question_in_one_reply_is_refused():
     assert [i.value["topic"] for i in result["__interrupt__"]] == ["NEXT_INCOME_DATE"]
 
 
-def test_next_income_date_follows_the_largest_income():
-    def guess(day: str, today: date) -> date | None:
-        rows = [
-            {"direction": "IN", "date": d, "amount": amount, "isBarobaro": False}
-            for d, amount in [(day, 200000), ("2027-01-10", 5000)]
-        ]
-        return next_income_date(rows, today)
+def deposits(*rows: tuple[str, int]) -> list[dict]:
+    return [{"direction": "IN", "date": d, "amount": a, "isBarobaro": False} for d, a in rows]
 
-    assert guess("2027-01-05", date(2027, 2, 21)) == date(2027, 3, 5)
-    assert guess("2027-01-25", date(2027, 2, 21)) == date(2027, 2, 25)
-    assert guess("2027-01-31", date(2027, 2, 21)) == date(2027, 2, 28)
-    assert guess("2026-12-05", date(2026, 12, 5)) == date(2027, 1, 5)
-    assert next_income_date([], date(2027, 2, 21)) is None
+
+@pytest.mark.parametrize(
+    ("days", "today", "expected"),
+    [
+        (("2026-11-05", "2026-12-05", "2027-01-05"), date(2027, 2, 21), date(2027, 3, 5)),
+        (("2026-11-25", "2026-12-25", "2027-01-25"), date(2027, 2, 21), date(2027, 2, 25)),
+        (("2026-11-30", "2026-12-31", "2027-01-31"), date(2027, 2, 21), date(2027, 2, 28)),
+        # 이번 달에 받을 날이 오늘이면 다음 달이다
+        (("2026-11-21", "2026-12-21", "2027-01-21"), date(2027, 2, 21), date(2027, 3, 21)),
+        # 주말이라 당겨 받은 달이 있어도 원래 날짜로 어림한다
+        (("2026-11-25", "2026-12-25", "2027-01-23"), date(2027, 2, 21), date(2027, 2, 25)),
+        (("2026-11-08", "2026-12-05", "2027-01-05"), date(2027, 2, 21), date(2027, 3, 5)),
+        (("2026-11-09", "2026-12-05", "2027-01-05"), date(2027, 2, 21), None),
+        (("2026-12-05", "2027-01-05"), date(2027, 2, 21), None),
+        ((), date(2027, 2, 21), None),
+    ],
+)
+def test_next_income_date_needs_a_similar_day_every_month(days, today, expected):
+    assert next_income_date(deposits(*((d, 200000) for d in days)), today) == expected
+
+
+@pytest.mark.parametrize(("amount", "found"), [(160000, True), (240000, True), (241000, False)])
+def test_next_income_date_needs_a_similar_amount(amount, found):
+    rows = deposits(("2026-11-05", amount), ("2026-12-05", 200000), ("2027-01-05", 200000))
+    assert (next_income_date(rows, date(2027, 2, 21)) is not None) == found
+
+
+def test_one_large_deposit_is_not_the_monthly_income():
+    monthly = deposits(("2026-11-05", 200000), ("2026-12-05", 210000), ("2027-01-05", 190000))
+    once = deposits(("2027-01-20", 5000000))
+    assert next_income_date(monthly + once, date(2027, 2, 21)) == date(2027, 3, 5)
+    assert next_income_date(once, date(2027, 2, 21)) is None
 
 
 def test_share_question_is_not_asked_about_a_chosen_promise(on, backend):  # noqa: F811

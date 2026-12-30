@@ -18,7 +18,7 @@ import re
 import time
 from concurrent.futures import ProcessPoolExecutor
 from contextlib import ExitStack, contextmanager, nullcontext
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from multiprocessing import get_context
 from pathlib import Path
 from typing import Any
@@ -43,7 +43,7 @@ from app.clients import BackendError, RetryingReads
 from app.clients.fake import LIMITS, FakeBackend
 from app.core.config import get_settings
 from app.core.tracing import masking_client, start_tracing
-from app.db.models import Draft, DraftItem, OutboxEvent, Question, Run
+from app.db.models import Draft, DraftItem, Memory, OutboxEvent, Question, Run
 from app.db.session import get_checkpointer, get_sessions
 from app.main import app
 from app.schemas.events import ChangeAnswered, RepaymentCheck
@@ -245,6 +245,20 @@ def _put_past(session, data: dict, backend: EvalBackend) -> dict:
     """사례가 시작되기 전에 있던 설정 · 실행 · 요청안. 요청안의 실제 번호를 돌려준다."""
     if data["user"]["assistantEnabled"]:
         turn_on(session, ME, "v1")
+    asks = {a["topic"] for a in data.get("userAnswers") or []}
+    if backend.transactions[ME] and "NEXT_INCOME_DATE" not in asks:
+        # 답이 없는 사례는 돈이 들어올 날을 이미 아는 사례다. 입금은 매달 1일로 넣는다
+        today = datetime.fromisoformat(data["today"]).replace(tzinfo=UTC)
+        income = (today.replace(day=1) + timedelta(days=31)).replace(day=1)
+        session.add(
+            Memory(
+                user_id=ME,
+                topic="NEXT_INCOME_DATE",
+                question="다음 돈은 언제 들어와요?",
+                value=str(income.date()),
+                updated_at=today,
+            )
+        )
     chosen = {number(c) for c in data["request"]["contractIds"]}
     for _ in data.get("existingRuns") or []:
         start_run(session, ME, uuid4(), chosen, no_shortfall=False)
