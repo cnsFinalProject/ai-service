@@ -147,7 +147,7 @@ def test_cashflow_reads_transactions_once():
 
 
 @pytest.mark.parametrize(
-    ("value", "shown"), [("3/7", True), ("2/10", False), ("2027-02-10", False)]
+    ("value", "shown"), [("3/4", True), ("2/10", False), ("2027-02-10", False)]
 )
 def test_cashflow_tells_the_remembered_income_date(value, shown):
     """답한 날도 같이 주고, 지난 날짜를 기억한 답은 넘기지 않는다."""
@@ -155,6 +155,20 @@ def test_cashflow_tells_the_remembered_income_date(value, shown):
     _, results = run(calls(("get_cashflow_summary", {})), *finish(), memories=memories)
     expected = {"remembered": "2027-02-01", "answer": value} if shown else None
     assert results[0].get("rememberedIncomeDate") == expected
+
+
+def test_plan_uses_the_remembered_income_date():
+    """입금일이 3/10이라고 했으면 3/5에 낼 3만 원은 모자란다."""
+    _, results = run(*finish())
+    assert results[0]["shortfall"] is None
+
+    memories = {(None, "NEXT_INCOME_DATE"): Remembered("3/10", date(2027, 2, 1))}
+    after_income = calls(
+        schedule((2, "2027-02-28", 70000), (2, "2027-03-10", 30000), (3, "2027-03-31", 100000))
+    )
+    _, results = run(calls(SPLIT), after_income, save(after_income), memories=memories)
+    assert results[0]["shortfall"] == {"month": "2027-03", "amount": 30000}
+    assert results[-1] == {"ok": True}
 
 
 def test_same_call_twice_is_blocked():

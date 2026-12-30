@@ -11,6 +11,7 @@ from app.clients.fake import FakeBackend
 from app.db.models import Draft, OutboxEvent, ProcessedEvent, ShortfallCheck
 from app.schemas.events import ChangeAnswered, RepaymentCheck
 from app.services.cashflow import check_due_date
+from app.services.memories import load_memories, told_income_date
 from app.services.runs import mask
 from app.services.settings import get_setting
 from app.services.signals import add_signal
@@ -41,7 +42,8 @@ def check_repayment(
     }
     due = event.dueDate.isoformat()
     if get_setting(session, event.userId)["enabled"]:  # 꺼져 있으면 거래내역을 읽지 않는다
-        needed, balance = check_due_date(backend, event.userId, due, today)
+        told = told_income_date(load_memories(session, event.userId), today)
+        needed, balance = check_due_date(backend, event.userId, due, today, told)
         short = needed > 0 and needed > balance
         check |= {
             "result": "SHORT" if short else "ENOUGH",

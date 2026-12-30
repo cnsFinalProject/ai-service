@@ -30,11 +30,18 @@ from app.db.session import get_checkpointer, get_sessions
 from app.schemas.assistant import AnswerIn, MemoryIn, ReviseIn, RunIn, SettingsIn
 from app.services.cashflow import first_shortfall, read_cashflow, read_dues
 from app.services.latest import can_select, read_latest
-from app.services.memories import get_memory, list_memories, load_memories, remember_answer
+from app.services.memories import (
+    get_memory,
+    list_memories,
+    load_memories,
+    remember_answer,
+    told_income_date,
+)
 from app.services.rejections import EMBEDDING_MODEL
 from app.services.runs import (
     answer_question,
     discard,
+    expire_runs,
     fail,
     find_same_request,
     last_reasons,
@@ -167,16 +174,17 @@ def create_run(
         if not chosen <= selectable:
             raise AppError("CONTRACT_NOT_SELECTABLE")
         dues, unread = read_dues(backend, user_id)
-        cashflow = try_read(None, read_cashflow, backend, user_id, today)
+        memories = load_memories(session, user_id)
+        told = told_income_date(memories, today)
+        cashflow = try_read(None, read_cashflow, backend, user_id, today, told)
         shortfall = first_shortfall(cashflow, dues, today) if cashflow else None
         # 들어온 돈을 못 읽었으면 도우미가 물어보면 되니 시작한다
         enough = cashflow is not None and shortfall is None
         if chosen <= set(unread) or (enough and unread):
             # 바꿀 약속이 없거나, 못 읽은 약속 때문에 모자람이 없다고 말할 수 없다
             raise AppError("UPSTREAM_UNAVAILABLE")
-        run = start_run(session, user_id, idempotency_key, chosen, no_shortfall=enough)
+        run = start_run(session, user_id, idempotency_key, chosen, enough, backend, today)
         response, run_id = _started(run), run.id
-        memories = load_memories(session, user_id)
         rejected = last_reasons(session, user_id, chosen)
     if not enough:
         # shortcut: 이 서버의 스레드에서 돈다. 서버가 죽으면 이어서 돌지 않고 60초 뒤 TIMEOUT이 된다,
@@ -205,6 +213,9 @@ def answer_run(
     embedder: Embedder,
     checkpointer: Checkpointer,
 ) -> dict:
+    # 늦은 답은 받지 않는다. 아래 오류로 되돌려지지 않게 따로 커밋한다
+    with sessions.begin() as session:
+        expire_runs(session, user_id, backend, today)
     with sessions.begin() as session:
         run = _lock_mine(session, run_id, user_id)
         # 기억하기 전에 읽는다. 이 답까지 기억으로 넘기면 멈춘 질문이 답을 받지 않고 지나간다
@@ -274,7 +285,7 @@ def revise_draft(
         _, unread = read_dues(backend, user_id)
         if chosen <= set(unread):
             raise AppError("UPSTREAM_UNAVAILABLE")
-        run = start_run(session, user_id, idempotency_key, chosen, no_shortfall=False, **base)
+        run = start_run(session, user_id, idempotency_key, chosen, False, backend, today, **base)
         response, run_id = _started(run), run.id
         step = revise_request(draft, text)
         memories = load_memories(session, user_id)

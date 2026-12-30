@@ -16,6 +16,7 @@ from app.services.cashflow import (
     read_transactions,
     short_contracts,
 )
+from app.services.memories import load_memories, told_income_date
 from app.services.runs import expire_runs
 from app.services.settings import get_setting
 
@@ -37,7 +38,7 @@ def read_latest(session: Session, user_id: int, backend: FakeBackend, today: dat
     }
     if not view["assistantEnabled"]:
         return view  # 동의 전에는 약속 · 잔액 · 거래내역을 읽지 않는다
-    expire_runs(session, user_id)
+    expire_runs(session, user_id, backend, today)
     if run := _newest(session, Run, user_id):
         view["run"] = _run(run)
         if run.status == "NEEDS_USER":
@@ -45,7 +46,7 @@ def read_latest(session: Session, user_id: int, backend: FakeBackend, today: dat
     if draft := _newest(session, Draft, user_id):
         view["draft"] = _draft(draft)
         view["lastRejection"] = _last_rejection(session, draft)
-    view["contracts"] = _contracts(user_id, backend, today)
+    view["contracts"] = _contracts(session, user_id, backend, today)
     if run:
         # 이름은 저장하지 않으니 화면을 그릴 때 붙인다
         names = {c["contractId"]: c["lenderName"] for c in view["contracts"]}
@@ -140,13 +141,14 @@ def _last_rejection(session: Session, draft: Draft) -> dict | None:
     }
 
 
-def _contracts(user_id: int, backend: FakeBackend, today: date) -> list[dict]:
+def _contracts(session: Session, user_id: int, backend: FakeBackend, today: date) -> list[dict]:
     contracts = backend.borrowed_contracts(user_id)
     if not contracts:
         return []
     # 못 읽은 값이 있어도 화면은 읽은 것만으로 그린다
     dues, _ = read_dues(backend, user_id)
-    cashflow = try_read(None, read_cashflow, backend, user_id, today)
+    told = told_income_date(load_memories(session, user_id), today)
+    cashflow = try_read(None, read_cashflow, backend, user_id, today, told)
     lacking = short_contracts(cashflow, dues, today) if cashflow else {}
     view = []
     for contract in contracts:

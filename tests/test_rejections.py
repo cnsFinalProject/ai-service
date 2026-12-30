@@ -14,6 +14,7 @@ from app.clients.fake import TODAY
 from app.db.models import Rejection
 from app.main import app
 from app.services.rejections import search_rejections
+from app.services.settings import forget_user, turn_off
 from tests.test_agent_loop import FakeModel, calls, finish
 from tests.test_ask import with_second_contract
 from tests.test_run_api import BASE, READ, backend, client, on, run  # noqa: F401 - 픽스처
@@ -122,3 +123,20 @@ def test_run_finishes_even_when_embedding_fails(on, sessions, backend, fake):  #
     assert on.get(f"{BASE}/runs/latest").json()["run"]["status"] == "SUCCEEDED"
     with sessions() as session:
         assert len(session.scalars(select(Rejection)).all()) == (fake is FakeEmbedder)
+
+
+def test_withdrawal_erases_reasons_on_both_sides_but_turning_off_keeps_them(sessions, embedder):
+    search(sessions, embedder, [rejection(1, "빌린 쪽")], user_id=7, lender_id=21)
+    search(sessions, embedder, [rejection(2, "빌려준 쪽")], user_id=8, lender_id=7)
+    search(sessions, embedder, [rejection(3, "남의 것")], user_id=8, lender_id=21)
+
+    def left():
+        with sessions() as session:
+            return set(session.scalars(select(Rejection.change_id)))
+
+    with sessions.begin() as session:
+        turn_off(session, 7)
+    assert left() == {1, 2, 3}
+    with sessions.begin() as session:
+        forget_user(session, 7)
+    assert left() == {3}

@@ -101,6 +101,12 @@ def test_validate_sends_the_new_schedule():
     assert client.validate_change(1, *change_request(before, rows))
 
 
+def test_validate_returns_only_the_reason_sentence():
+    error = {"code": "SCHEDULE_INVALID", "message": "회차 금액의 합이 남은 돈과 달라요."}
+    client = backend(lambda _: httpx.Response(200, json={"valid": False, "errors": [error]}))
+    assert client.validate_change(1, "SPLIT", []) == ["회차 금액의 합이 남은 돈과 달라요."]
+
+
 def test_save_is_sent_back_when_contract_refuses():
     answers = [["하루 출금 한도를 넘었다"], []]
 
