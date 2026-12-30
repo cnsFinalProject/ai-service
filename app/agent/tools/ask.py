@@ -45,7 +45,7 @@ def ask_user(
             "topic": topic,
             "lenderId": None,
             "text": "다음 돈은 언제 들어와요?",
-            "chips": [f"{guess.month}/{guess.day}", UNKNOWN] if guess else [UNKNOWN],
+            "chips": [f"{guess.month}/{guess.day} 월급", UNKNOWN] if guess else [UNKNOWN],
         }
     else:
         if contract_id is None:

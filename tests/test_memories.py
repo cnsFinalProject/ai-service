@@ -53,6 +53,8 @@ def values(sessions) -> list[str]:
     ("value", "past"),
     [
         ("3/5", False),
+        ("3/5 월급", False),
+        ("2/10 월급", True),
         ("2/21", False),
         ("2월 20일", True),
         ("1/5", False),  # 2/1에 기억했으면 내년 1/5이다

@@ -111,6 +111,13 @@ def test_question_gets_the_answer_in_the_case(sessions, checkpointer):
     assert out["run"]["status"] == "SUCCEEDED"
 
 
+def test_case_without_an_answer_already_knows_the_income_date(sessions, checkpointer):
+    ask = calls(("ask_user", {"topic": "NEXT_INCOME_DATE"}))
+    plan = calls(LATER)
+    out = run(case(), sessions, checkpointer, calls(*READ), ask, plan, save(plan, TEXT))
+    assert (out["asked"], out["run"]["status"]) == ([], "SUCCEEDED")
+
+
 def test_rejection_event_changes_the_sent_draft(sessions, checkpointer):
     data = case(
         existingDrafts=[{"draftId": "d0", "status": "SENT", "contractIds": ["c1"]}],

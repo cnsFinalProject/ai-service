@@ -9,6 +9,10 @@ from itertools import groupby
 from app.clients import try_read
 from app.clients.fake import FakeBackend
 
+# 매달 들어오는 같은 돈으로 볼 차이. 기획에 없어 우리가 정한 값이다
+SAME_DAYS = 3
+SAME_AMOUNT_PERCENT = 20
+
 
 def last_full_months(today: date, count: int = 3) -> list[str]:
     """이번 달을 뺀 최근 달들, 오래된 것부터 ("2026-11")."""
@@ -48,18 +52,42 @@ def monthly_income(transactions: Iterable[dict], months: list[str]) -> dict[str,
 
 
 def next_income_date(transactions: Iterable[dict], today: date) -> date | None:
-    """가장 컸던 입금과 같은 날짜로 오늘 뒤에 처음 오는 날. 어림한 날이다."""
-    biggest = max(incomes(transactions), key=lambda i: (i["amount"], i["date"]), default=None)
-    if biggest is None:
+    """매달 들어오는 돈이 오늘 뒤에 처음 올 날. 어림한 날이다.
+
+    최근 3달 동안 달마다 비슷한 날에 비슷한 금액이 들어온 돈만 본다. 한 번 크게 들어온 돈은 쓰지 않는다.
+    """
+    # shortcut: 매주 들어오는 돈도 매달 들어온 것으로 볼 수 있다, 사용자에게 날짜를 확인받지 않게 되면 고친다
+    rows = [(date.fromisoformat(i["date"]), i["amount"]) for i in incomes(transactions)]
+    months = last_full_months(today)
+    latest = [(amount, day) for day, amount in rows if f"{day:%Y-%m}" == months[-1]]
+    for amount, last in sorted(latest, reverse=True):
+        found = [
+            next((d for d, a in rows if _is_same_income(d, a, month, last.day, amount)), None)
+            for month in months
+        ]
+        if all(found):
+            break
+    else:
         return None
-    day = date.fromisoformat(biggest["date"]).day
-    year, month = today.year, today.month
-    while True:
-        # 31일 입금은 30일까지인 달이면 30일로 본다
-        candidate = date(year, month, min(day, monthrange(year, month)[1]))
-        if candidate > today:
-            return candidate
-        year, month = (year + 1, 1) if month == 12 else (year, month + 1)
+    # 주말이라 당겨 받았거나 2월 말일에 받은 달이 있어도 원래 날짜가 남게 가운데 값을 쓴다
+    usual = sorted(d.day for d in found)[1]
+    expected = _day_of(f"{today:%Y-%m}", usual)
+    if expected <= today:
+        expected = _day_of(f"{expected.replace(day=1) + timedelta(days=31):%Y-%m}", usual)
+    return expected
+
+
+def _is_same_income(day: date, amount: int, month: str, usual_day: int, usual_amount: int) -> bool:
+    return (
+        abs((day - _day_of(month, usual_day)).days) <= SAME_DAYS
+        and abs(amount - usual_amount) * 100 <= usual_amount * SAME_AMOUNT_PERCENT
+    )
+
+
+def _day_of(month: str, day: int) -> date:
+    """그 달의 그 날짜. 31일은 30일까지인 달이면 30일로 본다."""
+    year, number = int(month[:4]), int(month[5:])
+    return date(year, number, min(day, monthrange(year, number)[1]))
 
 
 def read_cashflow(
