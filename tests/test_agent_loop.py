@@ -146,12 +146,15 @@ def test_cashflow_reads_transactions_once():
     assert summary.reads - without.reads == 1
 
 
-@pytest.mark.parametrize(("value", "shown"), [("3/7", "3/7"), ("2/10", None)])
+@pytest.mark.parametrize(
+    ("value", "shown"), [("3/7", True), ("2/10", False), ("2027-02-10", False)]
+)
 def test_cashflow_tells_the_remembered_income_date(value, shown):
-    """지난 날짜를 기억한 답은 넘기지 않는다."""
+    """답한 날도 같이 주고, 지난 날짜를 기억한 답은 넘기지 않는다."""
     memories = {(None, "NEXT_INCOME_DATE"): Remembered(value, date(2027, 2, 1))}
     _, results = run(calls(("get_cashflow_summary", {})), *finish(), memories=memories)
-    assert results[0].get("rememberedIncomeDate") == shown
+    expected = {"remembered": "2027-02-01", "answer": value} if shown else None
+    assert results[0].get("rememberedIncomeDate") == expected
 
 
 def test_same_call_twice_is_blocked():

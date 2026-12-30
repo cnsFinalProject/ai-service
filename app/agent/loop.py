@@ -43,7 +43,8 @@ SYSTEM_PROMPT = """너는 빌린 돈의 상환 일정 변경 요청안을 만드
   있으면 그날을 예상일로 쓰고 묻지 않는다. reason에 그날 돈이 들어온다고 단정해 적지 않는다.
   없거나 get_cashflow_summary가 실패했을 때만 ask_user(NEXT_INCOME_DATE)로 묻는다.
 - 돈이 들어올 날을 사용자가 이번에 답했거나 rememberedIncomeDate(기억해 달라고 한 답)가 있으면
-  nextIncomeDate보다 먼저 쓴다.
+  nextIncomeDate보다 먼저 쓴다. 기억한 답이 「다음 주」나 연도 없는 날짜면 오늘이 아니라
+  remembered(그 답을 한 날)부터 센다.
 - get_installments가 실패한 약속은 바꾸지 않고, 읽은 약속만으로 만든다.
 - 예전 거절 이유 때문에 이 약속을 바꿀 수 없으면, 이 약속은 그대로 두고 같은 때 갚을 다른 약속을
   대신 바꿔 계산한다. 하나만 바꾸는 것이라 묻지 않는다. 같은 약속을 금액만 바꿔 되풀이하지 않는다.
