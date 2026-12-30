@@ -10,7 +10,7 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.clients import try_read
+from app.clients import BackendError
 from app.clients.fake import FakeBackend
 from app.core.errors import AppError
 from app.db.models import Draft, DraftItem, Run, RunContract
@@ -206,5 +206,8 @@ def _answer_is_late(run: Run, backend: FakeBackend, today: date) -> bool:
     if asked >= today:
         return False
     mine = {contract.contract_id for contract in run.contracts}
-    dues, _ = try_read(([], []), read_dues, backend, run.user_id)  # 못 읽으면 24시간만 본다
+    try:
+        dues, _ = read_dues(backend, run.user_id)
+    except BackendError:  # 못 읽으면 24시간만 본다
+        return False
     return any(cid in mine and str(asked) <= due < str(today) for due, cid, _ in dues)

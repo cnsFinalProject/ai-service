@@ -249,9 +249,39 @@ def test_question_without_an_answer_for_a_day_is_closed(on, sessions):  # noqa: 
     assert press(on).status_code == 202
 
 
-def test_question_is_closed_once_the_due_date_passes(on, sessions, backend):  # noqa: F811
+def set_clock(monkeypatch, sessions, asked: datetime, now: datetime):
+    """asked에 물었고 지금은 now다."""
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return now.astimezone(tz)
+
+    monkeypatch.setattr("app.services.runs.datetime", Clock)
+    with sessions.begin() as session:
+        session.scalars(select(Run)).one().questions[-1].asked_at = asked
+
+
+def test_question_is_closed_once_the_due_date_passes(on, sessions, backend, monkeypatch):  # noqa: F811
     ask(on)
+    # 한국 시간으로 갚는 날(2/28) 밤 11시에 묻고 두 시간 뒤
+    asked = datetime(2027, 2, 28, 14, tzinfo=UTC)
+    set_clock(monkeypatch, sessions, asked, asked + timedelta(hours=2))
     for today, status in ((date(2027, 2, 28), "NEEDS_USER"), (date(2027, 3, 1), "FAILED")):
         with sessions.begin() as session:
             expire_runs(session, 7, backend, today)
             assert session.scalars(select(Run)).one().status == status
+
+
+def test_question_stays_open_when_due_dates_are_refused(on, sessions, backend, monkeypatch):  # noqa: F811
+    ask(on)
+
+    def refused(user_id):
+        raise BackendError("FORBIDDEN")
+
+    asked = datetime(2027, 2, 28, 14, tzinfo=UTC)
+    set_clock(monkeypatch, sessions, asked, asked + timedelta(hours=2))
+    monkeypatch.setattr(backend, "borrowed_contracts", refused)
+    with sessions.begin() as session:
+        expire_runs(session, 7, backend, date(2027, 3, 1))
+        assert session.scalars(select(Run)).one().status == "NEEDS_USER"
