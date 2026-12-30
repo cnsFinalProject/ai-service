@@ -63,17 +63,22 @@ def next_income_date(transactions: Iterable[dict], today: date) -> date | None:
 
 
 def read_cashflow(
-    backend: FakeBackend, user_id: int, today: date, income_required: bool = True
+    backend: FakeBackend,
+    user_id: int,
+    today: date,
+    told_income: date | None = None,
+    income_required: bool = True,
 ) -> dict:
     """지금 잔액, 최근 3달의 월별 입금 합계, 다음 입금 예상일. 거래 한 줄씩은 여기서 버린다.
 
+    told_income은 사용자가 알려 준 입금일이고, 있으면 어림한 날보다 먼저다.
     income_required가 False면 거래를 못 읽어도 입금 0으로 돌려준다. 잔액은 늘 읽어야 한다.
     """
     if income_required:
         transactions = read_transactions(backend, user_id, today)
     else:
         transactions = try_read([], read_transactions, backend, user_id, today)
-    expected = next_income_date(transactions, today)
+    expected = told_income or next_income_date(transactions, today)
     return {
         "balance": backend.repayment_outlook(user_id)["balance"],
         "monthlyIn": monthly_income(transactions, last_full_months(today)),
@@ -110,19 +115,19 @@ def first_shortfall(
     cashflow: dict, dues: Iterable[tuple[str, int, int]], today: date
 ) -> dict | None:
     """처음 모자라는 달과 금액. None이면 모자람이 없어 LLM을 부르지 않는다."""
-    # shortcut: 달 단위로만 본다. 같은 달 안에서 갚는 날이 입금일보다 빠른 경우는 못 잡는다,
-    # 날짜별 예상 입금이 정해지면 일 단위로 바꾼다
-    this_month = f"{today:%Y-%m}"
     owed = Counter()
     for due, _, amount in dues:
-        owed[max(due[:7], this_month)] += amount  # 연체된 회차는 이번 달에 낼 돈이다
-    paid = 0
-    for month in sorted(owed):
-        paid += owed[month]
-        left = _balance_in(cashflow, month, today) - paid
-        if left < 0:
-            return {"month": month, "amount": -left}
-    return None
+        owed[max(due, today.isoformat())] += amount  # 연체된 회차는 오늘 낼 돈이다
+    paid, first = 0, None
+    for due in sorted(owed):
+        if first and due[:7] != first["month"]:
+            break
+        paid += owed[due]
+        lacking = paid - _balance_on(cashflow, due, today)
+        # 같은 달에 갚는 날이 여럿이면 가장 많이 모자라는 날의 금액을 쓴다
+        if lacking > (first["amount"] if first else 0):
+            first = {"month": due[:7], "amount": lacking}
+    return first
 
 
 def short_contracts(
@@ -146,8 +151,7 @@ def short_contracts(
         for _, contract_id, amount in same_day:
             amounts[contract_id] += amount
         needed = amounts.total()
-        month = max(due[:7], f"{today:%Y-%m}")
-        balance = max(_balance_in(cashflow, month, today) - earlier, 0)
+        balance = max(_balance_on(cashflow, due, today) - earlier, 0)
         left = needed - balance
         for contract_id, amount in reversed(amounts.items()):
             if (part := min(left, amount)) <= 0:
@@ -159,7 +163,9 @@ def short_contracts(
     return result
 
 
-def check_due_date(backend: FakeBackend, user_id: int, due: str, today: date) -> tuple[int, int]:
+def check_due_date(
+    backend: FakeBackend, user_id: int, due: str, today: date, told_income: date | None = None
+) -> tuple[int, int]:
     """그날 갚을 돈 합계와, 그 전 회차를 모두 낸 뒤의 예상 잔액."""
     dues = [
         (row["due"], remaining(row))
@@ -168,13 +174,22 @@ def check_due_date(backend: FakeBackend, user_id: int, due: str, today: date) ->
     ]
     needed = sum(amount for day, amount in dues if day == due)
     earlier = sum(amount for day, amount in dues if day < due)
-    cashflow = read_cashflow(backend, user_id, today)
-    return needed, _balance_in(cashflow, due[:7], today) - earlier
+    cashflow = read_cashflow(backend, user_id, today, told_income)
+    return needed, _balance_on(cashflow, due, today) - earlier
 
 
-def _balance_in(cashflow: dict, month: str, today: date) -> int:
-    """아무것도 갚지 않았을 때 그 달의 예상 잔액."""
-    # 다음 달부터 최근 3달 평균만큼 들어온다고 본다. 이번 달 입금은 이미 잔액에 있어 더하지 않는다
+def _balance_on(cashflow: dict, due: str, today: date) -> int:
+    """아무것도 갚지 않았을 때 그날의 예상 잔액. 그날 들어올 돈까지 더한다."""
+    # shortcut: 한 달 입금이 모두 다음 입금일과 같은 날짜에 들어온다고 본다,
+    # 월급이 두 번으로 나뉘는 사람이 많으면 입금마다 날짜를 따로 어림한다
+    day = max(date.fromisoformat(due), today)
+    payday = date.fromisoformat(cashflow.get("nextIncomeDate") or date.max.isoformat())
+    if day < payday:
+        return cashflow["balance"]
+    # 말일 입금은 다음 달에도 말일로 본다 (2/28 다음은 3/31)
+    is_month_end = payday.day == monthrange(payday.year, payday.month)[1]
+    last = monthrange(day.year, day.month)[1]
+    arrived = day.day >= (last if is_month_end else min(payday.day, last))
+    times = (day.year - payday.year) * 12 + day.month - payday.month + arrived
     income = sum(cashflow["monthlyIn"].values()) // len(cashflow["monthlyIn"])
-    months_ahead = (int(month[:4]) - today.year) * 12 + int(month[5:]) - today.month
-    return cashflow["balance"] + income * months_ahead
+    return cashflow["balance"] + income * times

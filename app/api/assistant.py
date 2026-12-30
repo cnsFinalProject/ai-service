@@ -30,7 +30,13 @@ from app.db.session import get_checkpointer, get_sessions
 from app.schemas.assistant import AnswerIn, MemoryIn, ReviseIn, RunIn, SettingsIn
 from app.services.cashflow import first_shortfall, read_cashflow, read_dues
 from app.services.latest import can_select, read_latest
-from app.services.memories import get_memory, list_memories, load_memories, remember_answer
+from app.services.memories import (
+    get_memory,
+    list_memories,
+    load_memories,
+    remember_answer,
+    told_income_date,
+)
 from app.services.rejections import EMBEDDING_MODEL
 from app.services.runs import (
     answer_question,
@@ -168,7 +174,9 @@ def create_run(
         if not chosen <= selectable:
             raise AppError("CONTRACT_NOT_SELECTABLE")
         dues, unread = read_dues(backend, user_id)
-        cashflow = try_read(None, read_cashflow, backend, user_id, today)
+        memories = load_memories(session, user_id)
+        told = told_income_date(memories, today)
+        cashflow = try_read(None, read_cashflow, backend, user_id, today, told)
         shortfall = first_shortfall(cashflow, dues, today) if cashflow else None
         # 들어온 돈을 못 읽었으면 도우미가 물어보면 되니 시작한다
         enough = cashflow is not None and shortfall is None
@@ -177,7 +185,6 @@ def create_run(
             raise AppError("UPSTREAM_UNAVAILABLE")
         run = start_run(session, user_id, idempotency_key, chosen, enough, backend, today)
         response, run_id = _started(run), run.id
-        memories = load_memories(session, user_id)
         rejected = last_reasons(session, user_id, chosen)
     if not enough:
         # shortcut: 이 서버의 스레드에서 돈다. 서버가 죽으면 이어서 돌지 않고 60초 뒤 TIMEOUT이 된다,

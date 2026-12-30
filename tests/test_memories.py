@@ -7,7 +7,9 @@ import pytest
 from sqlalchemy import select
 
 from app.agent.tools.ask import UNKNOWN
-from app.db.models import Memory, Question
+from app.db.models import Memory, Question, ShortfallCheck
+from app.schemas.events import RepaymentCheck
+from app.services.events import check_repayment
 from app.services.memories import Remembered
 from tests.test_agent_loop import finish
 from tests.test_answer import answer, ask, latest
@@ -63,6 +65,24 @@ def values(sessions) -> list[str]:
 )
 def test_a_remembered_date_expires(value, past):
     assert Remembered(value, date(2027, 2, 1)).is_past(date(2027, 2, 21)) is past
+
+
+def test_home_alert_and_run_use_the_remembered_income_date(on, backend, sessions):  # noqa: F811
+    """2/25에 들어온다고 했으면 2/28에 낼 돈은 화면 · 알림 · 실행 모두 모자라지 않는다."""
+
+    def shown() -> tuple:
+        with sessions.begin() as session:
+            due = RepaymentCheck(userId=7, dueDate=date(2027, 2, 28))
+            check_repayment(session, due, backend, date(2027, 2, 21))
+        with sessions() as session:
+            checked = session.scalar(select(ShortfallCheck.result))
+        return latest(on)["contracts"][0]["statusLine"], checked
+
+    assert shown() == ("3만원 모자람", "SHORT")
+    save(sessions, value="2/25")
+    assert shown() == (None, "ENOUGH")
+    press(on)
+    assert latest(on)["run"]["noShortfall"] is True
 
 
 def test_remembered_answer_is_saved_and_the_run_goes_on(on, sessions):  # noqa: F811
