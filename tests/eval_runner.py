@@ -243,11 +243,12 @@ def _patch_tools(stack: ExitStack, faults: list[dict]) -> None:
 
 def _put_past(session, data: dict, backend: EvalBackend) -> dict:
     """사례가 시작되기 전에 있던 설정 · 실행 · 요청안. 요청안의 실제 번호를 돌려준다."""
+    today = date.fromisoformat(data["today"])
     if data["user"]["assistantEnabled"]:
         turn_on(session, ME, "v1")
     chosen = {number(c) for c in data["request"]["contractIds"]}
     for _ in data.get("existingRuns") or []:
-        start_run(session, ME, uuid4(), chosen, no_shortfall=False)
+        start_run(session, ME, uuid4(), chosen, False, backend, today)
     draft_ids = {}
     drafts = data.get("existingDrafts") or []
     if parent := data.get("parentDraft"):
@@ -255,7 +256,7 @@ def _put_past(session, data: dict, backend: EvalBackend) -> dict:
         drafts = [*drafts, parent | {"contractIds": [i["contractId"] for i in parent["items"]]}]
     for d in drafts:
         ids = [number(c) for c in d["contractIds"]]
-        run = start_run(session, ME, uuid4(), set(ids), no_shortfall=False)
+        run = start_run(session, ME, uuid4(), set(ids), False, backend, today)
         lenders = {c["contractId"]: c["lenderId"] for c in backend.contracts[ME]}
         items = []
         for c in ids:

@@ -1,6 +1,6 @@
 """되묻기에 답하고 이어서 실행 (API-AI-05)."""
 
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from uuid import uuid4
 
 import pytest
@@ -9,6 +9,7 @@ from sqlalchemy import select
 
 from app.clients import BackendError
 from app.db.models import OutboxEvent, Question, Run
+from app.services.runs import expire_runs
 from tests.test_agent_loop import FakeModel, calls, finish
 from tests.test_ask import ASK_INCOME, ASK_SHARE, checkpoints, replies, with_second_contract
 from tests.test_run_api import (  # noqa: F401 - 픽스처
@@ -219,3 +220,38 @@ def test_failed_simulation_ends_the_run_without_a_draft(on, backend, monkeypatch
     view = latest(on)
     assert (view["run"]["status"], view["run"]["errorCode"]) == ("FAILED", "UPSTREAM_UNAVAILABLE")
     assert view["draft"] is None
+
+
+def asked_before(sessions, **ago):
+    with sessions.begin() as session:
+        question = session.scalars(select(Run)).one().questions[-1]
+        question.asked_at = datetime.now(UTC) - timedelta(**ago)
+
+
+def test_question_without_an_answer_for_a_day_is_closed(on, sessions):  # noqa: F811
+    run_id, question_id = ask(on)
+    asked_before(sessions, hours=23)
+    assert latest(on)["run"]["status"] == "NEEDS_USER"
+
+    asked_before(sessions, hours=24)
+    late = answer(on, run_id, question_id)
+    assert error(late) == (409, "INVALID_STATE")
+    assert late.json()["details"]["status"] == "FAILED"
+
+    view = latest(on)
+    assert (view["run"]["status"], view["run"]["errorCode"]) == ("FAILED", "TIMEOUT")
+    assert checkpoints(sessions) == 0
+    with sessions() as session:
+        sent = [e.payload["type"] for e in session.scalars(select(OutboxEvent))]
+    assert "ASSISTANT_DRAFT_FAILED" not in sent
+
+    replies(*finish())
+    assert press(on).status_code == 202
+
+
+def test_question_is_closed_once_the_due_date_passes(on, sessions, backend):  # noqa: F811
+    ask(on)
+    for today, status in ((date(2027, 2, 28), "NEEDS_USER"), (date(2027, 3, 1), "FAILED")):
+        with sessions.begin() as session:
+            expire_runs(session, 7, backend, today)
+            assert session.scalars(select(Run)).one().status == status
