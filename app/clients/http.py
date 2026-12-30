@@ -39,8 +39,8 @@ class HttpBackend:
         result = _call(self._contract, "POST", "/internal/changes/validate", json=body)
         if result["valid"]:
             return []
-        # errors 한 줄의 모양이 명세에 없어 문자열로만 바꾼다. 비어 있어도 통과로 보지 않는다
-        return [str(e) for e in result.get("errors") or ["contract의 변경 규칙에 맞지 않는다"]]
+        # 비어 있어도 통과로 보지 않는다
+        return [e["message"] for e in result["errors"]] or ["contract의 변경 규칙에 맞지 않는다"]
 
     def remaining_installments(self, contract_id: int) -> list[dict]:
         """INT-TR-02. 회차 이름은 "2-1-1"처럼 여러 단계일 수 있어 글자 그대로 넘긴다."""
