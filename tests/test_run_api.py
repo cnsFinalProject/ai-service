@@ -76,6 +76,7 @@ def test_button_to_draft(on):
     assert view["draft"]["checks"] == {"totalSame": True, "lastDateSame": True, "payable": True}
     [contract] = view["contracts"]
     assert (contract["statusLine"], contract["selectable"]) == ("3만원 모자람", True)
+    assert contract["pendingChangeStatus"] is None
     assert contract["shortfall"] == {
         "date": "2027-02-28",
         "needed": 100_000,
@@ -100,9 +101,10 @@ def test_run_is_refused(client, backend, sessions):
     assert error(run(client)) == (422, "CONSENT_REQUIRED")
     client.put(f"{BASE}/settings", json={"enabled": True, "consentVersion": "v1"})
     assert error(run(client, 1, 2)) == (409, "CONTRACT_NOT_SELECTABLE")  # 남의 계약
-    backend.contracts[7][0]["pendingChange"] = {"changeId": 5}
+    backend.contracts[7][0]["pendingChange"] = {"changeId": 5, "status": "ACCEPTED"}
     assert error(run(client)) == (409, "CONTRACT_NOT_SELECTABLE")
-    assert client.get(f"{BASE}/runs/latest").json()["contracts"][0]["selectable"] is False
+    contract = client.get(f"{BASE}/runs/latest").json()["contracts"][0]
+    assert (contract["selectable"], contract["pendingChangeStatus"]) == (False, "ACCEPTED")
     backend.contracts[7][0]["pendingChange"] = None
     start(sessions)
     assert error(run(client)) == (409, "RUN_IN_PROGRESS")

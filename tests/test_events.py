@@ -120,7 +120,8 @@ def test_answer_rejects_draft(sessions, helper_on, draft_id, answer, reason):
         latest = read_latest(session, 7, FakeBackend(), TODAY)
         assert latest["draft"]["status"] == "REJECTED"
         rejection = latest["lastRejection"]
-        assert (rejection["contractId"], rejection["reason"]) == (1, reason)
+        assert (rejection["contractId"], rejection["answer"]) == (1, answer)
+        assert rejection["reason"] == reason
 
 
 def test_new_draft_keeps_the_rejection_before_it(sessions, helper_on, draft_id):
