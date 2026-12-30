@@ -7,6 +7,7 @@ TODAY = date(2027, 2, 21)
 CASHFLOW = {
     "balance": 70000,
     "monthlyIn": {"2026-11": 200000, "2026-12": 210000, "2027-01": 190000},
+    "nextIncomeDate": "2027-03-05",
 }
 
 
@@ -36,7 +37,7 @@ def test_changed_schedule_replaces_only_that_contract():
     assert shortfall(FakeBackend(), 7, {1: split}) is None
 
 
-def test_overdue_counts_now_and_income_starts_next_month():
+def test_overdue_counts_now_and_income_repeats_monthly():
     assert first_shortfall(CASHFLOW, [("2026-12-31", 1, 80000)], TODAY) == {
         "month": "2027-02",
         "amount": 10000,
@@ -45,6 +46,27 @@ def test_overdue_counts_now_and_income_starts_next_month():
     assert first_shortfall(CASHFLOW, [("2027-03-10", 1, 270000)], TODAY) is None
     assert first_shortfall(CASHFLOW, [("2027-03-10", 1, 270001)], TODAY)["amount"] == 1
     assert first_shortfall(CASHFLOW, [("2028-01-10", 1, 2270001)], TODAY)["amount"] == 1
+
+
+def test_income_counts_only_from_its_day():
+    payday_25 = CASHFLOW | {"nextIncomeDate": "2027-02-25"}
+    # 이번 달 25일에 들어올 돈은 28일에 갚을 돈으로 센다
+    assert first_shortfall(payday_25, [("2027-02-28", 1, 270000)], TODAY) is None
+    assert first_shortfall(payday_25, [("2027-02-24", 1, 70001)], TODAY)["amount"] == 1
+    # 3월 25일 입금은 3월 5일에 아직 없다
+    assert first_shortfall(payday_25, [("2027-03-05", 1, 270001)], TODAY)["amount"] == 1
+    assert first_shortfall(payday_25, [("2027-03-25", 1, 470000)], TODAY) is None
+
+
+def test_month_end_income_stays_at_month_end():
+    month_end = CASHFLOW | {"nextIncomeDate": "2027-02-28"}
+    assert first_shortfall(month_end, [("2027-03-30", 1, 270001)], TODAY)["amount"] == 1
+    assert first_shortfall(month_end, [("2027-03-31", 1, 470000)], TODAY) is None
+
+
+def test_worst_day_of_the_first_short_month():
+    dues = [("2027-03-03", 1, 100000), ("2027-03-31", 1, 100000), ("2027-04-01", 1, 900000)]
+    assert first_shortfall(CASHFLOW, dues, TODAY) == {"month": "2027-03", "amount": 30000}
 
 
 def test_remaining_excludes_money_being_sent():

@@ -23,17 +23,22 @@ class Remembered:
     value: str
     since: date
 
-    def is_past(self, today: date) -> bool:
-        """날짜를 기억한 답인데 그날이 지났는지. 연도가 없으면 기억한 날 뒤로 처음 오는 그 날짜로 본다."""
+    def day(self) -> date | None:
+        """답에 적힌 날. 연도가 없으면 기억한 날 뒤로 처음 오는 그 날짜로 본다."""
         # shortcut: 「2027-03-05」·「3/5」·「3월 5일」만 알아본다, 다른 모양이 쌓이면 답을 날짜로 받는다
         found = FULL_DAY.search(self.value) or MONTH_DAY.search(self.value)
         if not found:
-            return False
+            return None
         *years, month, day = map(int, found.groups())
         next_year = (month, day) < (self.since.month, self.since.day)
         year = years[0] if years else self.since.year + next_year
+        return date(year, month, day)
+
+    def is_past(self, today: date) -> bool:
+        """날짜를 기억한 답인데 그날이 지났는지."""
         try:
-            return date(year, month, day) < today
+            day = self.day()
+            return day is not None and day < today
         except ValueError:  # 2/30처럼 없는 날짜
             return True
 

@@ -46,6 +46,9 @@ def make_plan(ctx: AgentContext, after: dict[int, list[dict]]) -> tuple[dict, li
         return {}, reasons
     dues, unread = read_dues(ctx.backend, ctx.user_id, after)
     cashflow = read_cashflow(ctx.backend, ctx.user_id, ctx.today, income_required=False)
+    memory = ctx.memories.get((None, "NEXT_INCOME_DATE"))
+    if memory and not memory.is_past(ctx.today) and (day := memory.day()) and day > ctx.today:
+        cashflow["nextIncomeDate"] = day.isoformat()  # 사용자가 알려 준 날이 어림한 날보다 먼저다
     shortfall = first_shortfall(cashflow, dues, ctx.today)
     # 들어올 돈을 모르면 모자란다는 계산도 믿을 수 없다. 막지 않고 경고를 달아 저장한다
     income_unknown = shortfall is not None and not any(cashflow["monthlyIn"].values())
