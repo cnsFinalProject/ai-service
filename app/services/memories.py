@@ -53,6 +53,17 @@ def load_memories(session: Session, user_id: int) -> dict[tuple[int | None, str]
     }
 
 
+def told_income_date(
+    memories: dict[tuple[int | None, str], Remembered], today: date
+) -> date | None:
+    """사용자가 알려 준 다음 입금일. 지났거나 날짜로 못 읽으면 None."""
+    memory = memories.get((None, "NEXT_INCOME_DATE"))
+    if memory is None or memory.is_past(today):
+        return None
+    day = memory.day()
+    return day if day and day > today else None
+
+
 def remember_answer(session: Session, user_id: int, question: Question) -> None:
     """같은 사람 · 같은 질문의 기억이 있으면 답만 바꾼다."""
     session.execute(

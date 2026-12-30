@@ -63,17 +63,22 @@ def next_income_date(transactions: Iterable[dict], today: date) -> date | None:
 
 
 def read_cashflow(
-    backend: FakeBackend, user_id: int, today: date, income_required: bool = True
+    backend: FakeBackend,
+    user_id: int,
+    today: date,
+    told_income: date | None = None,
+    income_required: bool = True,
 ) -> dict:
     """지금 잔액, 최근 3달의 월별 입금 합계, 다음 입금 예상일. 거래 한 줄씩은 여기서 버린다.
 
+    told_income은 사용자가 알려 준 입금일이고, 있으면 어림한 날보다 먼저다.
     income_required가 False면 거래를 못 읽어도 입금 0으로 돌려준다. 잔액은 늘 읽어야 한다.
     """
     if income_required:
         transactions = read_transactions(backend, user_id, today)
     else:
         transactions = try_read([], read_transactions, backend, user_id, today)
-    expected = next_income_date(transactions, today)
+    expected = told_income or next_income_date(transactions, today)
     return {
         "balance": backend.repayment_outlook(user_id)["balance"],
         "monthlyIn": monthly_income(transactions, last_full_months(today)),
@@ -158,7 +163,9 @@ def short_contracts(
     return result
 
 
-def check_due_date(backend: FakeBackend, user_id: int, due: str, today: date) -> tuple[int, int]:
+def check_due_date(
+    backend: FakeBackend, user_id: int, due: str, today: date, told_income: date | None = None
+) -> tuple[int, int]:
     """그날 갚을 돈 합계와, 그 전 회차를 모두 낸 뒤의 예상 잔액."""
     dues = [
         (row["due"], remaining(row))
@@ -167,7 +174,7 @@ def check_due_date(backend: FakeBackend, user_id: int, due: str, today: date) ->
     ]
     needed = sum(amount for day, amount in dues if day == due)
     earlier = sum(amount for day, amount in dues if day < due)
-    cashflow = read_cashflow(backend, user_id, today)
+    cashflow = read_cashflow(backend, user_id, today, told_income)
     return needed, _balance_on(cashflow, due, today) - earlier
 
 
