@@ -51,8 +51,8 @@ def monthly_income(transactions: Iterable[dict], months: list[str]) -> dict[str,
     return totals
 
 
-def next_income_date(transactions: Iterable[dict], today: date) -> date | None:
-    """매달 들어오는 돈이 오늘 뒤에 처음 올 날. 어림한 날이다.
+def _monthly_income(transactions: Iterable[dict], today: date) -> tuple[int, int] | None:
+    """매달 돈이 들어오는 날짜(1~31)와 금액. 31은 말일이다.
 
     최근 3달 동안 달마다 비슷한 날에 비슷한 금액이 들어온 돈만 본다. 한 번 크게 들어온 돈은 쓰지 않는다.
     """
@@ -70,9 +70,24 @@ def next_income_date(transactions: Iterable[dict], today: date) -> date | None:
     else:
         return None
     # 주말이라 당겨 받았거나 2월 말일에 받은 달이 있어도 원래 날짜가 남게 가운데 값을 쓴다
-    usual = sorted(d.day for d in found)[1]
+    days = sorted(d.day for d in found)
+    # 31일에 받은 달이 있으면 말일이다. 다만 1일에 받을 돈을 12/31에 당겨 받은 것은 말일이 아니다
+    return (31 if days[-1] == 31 and days[1] >= 29 else days[1]), amount
+
+
+def next_income_date(transactions: Iterable[dict], today: date) -> date | None:
+    """매달 들어오는 돈이 오늘 뒤에 처음 올 날. 어림한 날이다."""
+    transactions = list(transactions)
+    monthly = _monthly_income(transactions, today)
+    if monthly is None:
+        return None
+    usual, amount = monthly
+    rows = [(date.fromisoformat(i["date"]), i["amount"]) for i in incomes(transactions)]
     expected = _day_of(f"{today:%Y-%m}", usual)
-    if expected <= today:
+    # 미리 당겨 받은 돈은 이미 잔액에 있으니 그다음 달 것을 찾는다
+    while expected <= today or any(
+        _is_same_income(d, a, f"{expected:%Y-%m}", usual, amount) for d, a in rows
+    ):
         expected = _day_of(f"{expected.replace(day=1) + timedelta(days=31):%Y-%m}", usual)
     return expected
 
@@ -106,11 +121,15 @@ def read_cashflow(
         transactions = read_transactions(backend, user_id, today)
     else:
         transactions = try_read([], read_transactions, backend, user_id, today)
-    expected = told_income or next_income_date(transactions, today)
+    guess = next_income_date(transactions, today)
+    monthly = _monthly_income(transactions, today)
+    expected = told_income or guess
     return {
         "balance": backend.repayment_outlook(user_id)["balance"],
         "monthlyIn": monthly_income(transactions, last_full_months(today)),
         "nextIncomeDate": expected and expected.isoformat(),
+        # 30일 입금도 2월에는 2/28이라, 3월에 30일인지 말일인지 알려면 원래 날짜가 있어야 한다
+        "incomeDay": monthly[0] if monthly and expected == guess else None,
     }
 
 
@@ -214,10 +233,10 @@ def _balance_on(cashflow: dict, due: str, today: date) -> int:
     payday = date.fromisoformat(cashflow.get("nextIncomeDate") or date.max.isoformat())
     if day < payday:
         return cashflow["balance"]
-    # 말일 입금은 다음 달에도 말일로 본다 (2/28 다음은 3/31)
+    # 원래 날짜를 모르면, 그달의 말일에 들어올 돈은 다음 달에도 말일로 본다 (2/28 다음은 3/31)
     is_month_end = payday.day == monthrange(payday.year, payday.month)[1]
-    last = monthrange(day.year, day.month)[1]
-    arrived = day.day >= (last if is_month_end else min(payday.day, last))
+    usual = cashflow.get("incomeDay") or (31 if is_month_end else payday.day)
+    arrived = day >= _day_of(f"{day:%Y-%m}", usual)
     times = (day.year - payday.year) * 12 + day.month - payday.month + arrived
     income = sum(cashflow["monthlyIn"].values()) // len(cashflow["monthlyIn"])
     return cashflow["balance"] + income * times
