@@ -39,8 +39,11 @@ SYSTEM_PROMPT = """너는 빌린 돈의 상환 일정 변경 요청안을 만드
 - incomeUnknown이 true면 들어올 돈을 몰라 낼 수 있는지 확인하지 못한 것이다. 돈이 들어온다고
   답한 날 뒤로, 모르면 되도록 늦게 짜서 저장한다. reason에 낼 수 있다고 적지 않는다.
 - 남은 돈 합계와 마지막 갚는 날은 그대로 두고, 날짜를 미루거나 회차를 나누기만 한다.
-- get_cashflow_summary의 nextIncomeDate가 있으면 다음 돈은 그날 들어온다고 보고, 묻지 않는다.
-  nextIncomeDate가 없거나 get_cashflow_summary가 실패했을 때만 ask_user(NEXT_INCOME_DATE)로 묻는다.
+- get_cashflow_summary의 nextIncomeDate는 지난 입금으로 어림한 날이지 확정된 날이 아니다.
+  있으면 그날을 예상일로 쓰고 묻지 않는다. reason에 그날 돈이 들어온다고 단정해 적지 않는다.
+  없거나 get_cashflow_summary가 실패했을 때만 ask_user(NEXT_INCOME_DATE)로 묻는다.
+- 돈이 들어올 날을 사용자가 이번에 답했거나 rememberedIncomeDate(기억해 달라고 한 답)가 있으면
+  nextIncomeDate보다 먼저 쓴다.
 - get_installments가 실패한 약속은 바꾸지 않고, 읽은 약속만으로 만든다.
 - 예전 거절 이유 때문에 이 약속을 바꿀 수 없으면, 이 약속은 그대로 두고 같은 때 갚을 다른 약속을
   대신 바꿔 계산한다. 하나만 바꾸는 것이라 묻지 않는다. 같은 약속을 금액만 바꿔 되풀이하지 않는다.

@@ -16,6 +16,7 @@ from app.agent.tools.save import DraftCheckFailed, save_draft
 from app.agent.tools.simulate import simulate_schedule
 from app.clients import BackendError
 from app.clients.fake import LIMITS, FakeBackend
+from app.services.memories import Remembered
 
 CALL_NO = count()
 TEXT = {"contract_id": 1, "reason": "2월에 들어올 돈이 모자라요", "message": "부탁드려요"}
@@ -57,8 +58,13 @@ def finish() -> list[AIMessage]:
     return [simulated, save(simulated)]
 
 
-def run(*replies: AIMessage, backend: FakeBackend | None = None, user_id: int = 7):
-    context = AgentContext(user_id, date(2027, 2, 21), backend or FakeBackend())
+def run(
+    *replies: AIMessage,
+    backend: FakeBackend | None = None,
+    user_id: int = 7,
+    memories: dict | None = None,
+):
+    context = AgentContext(user_id, date(2027, 2, 21), backend or FakeBackend(), memories or {})
     result = build_agent(FakeModel(messages=iter(replies))).invoke(
         {"messages": [("user", "요청안 만들어 줘요")]}, context=context
     )
@@ -124,6 +130,28 @@ def test_cashflow_tells_the_next_income_date():
     _, results = run(calls(("get_cashflow_summary", {})), *finish(), backend=backend)
     assert results[0]["nextIncomeDate"] is None
     assert "balance" in results[0]
+
+
+def test_cashflow_reads_transactions_once():
+    class CountingBackend(FakeBackend):
+        reads = 0
+
+        def transactions_page(self, user_id, start, end, cursor=None):
+            self.reads += cursor is None
+            return super().transactions_page(user_id, start, end, cursor)
+
+    without, summary = CountingBackend(), CountingBackend()
+    run(*finish(), backend=without)
+    run(calls(("get_cashflow_summary", {})), *finish(), backend=summary)
+    assert summary.reads - without.reads == 1
+
+
+@pytest.mark.parametrize(("value", "shown"), [("3/7", "3/7"), ("2/10", None)])
+def test_cashflow_tells_the_remembered_income_date(value, shown):
+    """지난 날짜를 기억한 답은 넘기지 않는다."""
+    memories = {(None, "NEXT_INCOME_DATE"): Remembered(value, date(2027, 2, 1))}
+    _, results = run(calls(("get_cashflow_summary", {})), *finish(), memories=memories)
+    assert results[0].get("rememberedIncomeDate") == shown
 
 
 def test_same_call_twice_is_blocked():
