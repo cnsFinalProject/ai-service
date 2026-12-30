@@ -46,6 +46,7 @@ def test_question_stops_the_run_and_is_shown(on, sessions):  # noqa: F811
     view = on.get(f"{BASE}/runs/latest").json()
     assert view["run"]["status"] == "NEEDS_USER"
     question = view["question"]
+    assert question["topic"] == "NEXT_INCOME_DATE"
     assert question["text"] == "다음 돈은 언제 들어와요?"
     assert question["chips"] == ["3/5", UNKNOWN]
     assert {"date": "2026-12-05", "amount": 210000} in question["recentIncome"]
@@ -87,6 +88,7 @@ def test_share_question_needs_another_promise_in_the_short_month(on, backend):  
     replies(ASK_SHARE)
     press(on)
     question = on.get(f"{BASE}/runs/latest").json()["question"]
+    assert question["topic"] == "SHARE_DELAY"
     assert question["text"] == "다른 약속도 같이 바꿀까요?"
     assert question["chips"] == ["같이 미뤄도 돼요", "이 약속만 바꿔요", UNKNOWN]
 

@@ -77,6 +77,7 @@ def _run(run: Run) -> dict:
 def _question(question: Question, user_id: int, backend: FakeBackend, today: date) -> dict:
     return {
         "questionId": question.question_id,
+        "topic": question.topic,
         "text": question.text,
         "chips": question.chips,
         # 거래내역은 저장하지 않는다. 화면을 그릴 때마다 다시 읽고, 못 읽으면 비워 둔다
@@ -134,6 +135,7 @@ def _last_rejection(session: Session, draft: Draft) -> dict | None:
     return {
         "contractId": item.contract_id,
         "date": item.answered_at.astimezone(ZoneInfo("Asia/Seoul")).date(),
+        "answer": item.answer,
         "reason": item.answer_reason,
     }
 
@@ -156,6 +158,8 @@ def _contracts(user_id: int, backend: FakeBackend, today: date) -> list[dict]:
                 "lenderName": contract["lenderName"],
                 "statusLine": _status_line(first_due, lacking.get(contract_id), today),
                 "selectable": can_select(contract),
+                # PENDING: 답 기다림, ACCEPTED: 상대가 수락해 두 사람 서명을 기다림
+                "pendingChangeStatus": (contract["pendingChange"] or {}).get("status"),
                 "shortfall": lacking.get(contract_id),
             }
         )
