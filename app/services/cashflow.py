@@ -22,11 +22,11 @@ def last_full_months(today: date, count: int = 3) -> list[str]:
 
 def read_transactions(backend: FakeBackend, user_id: int, today: date) -> list[dict]:
     """최근 온전한 3달의 첫날부터 오늘까지의 거래. LLM에 보내거나 저장하지 않는다."""
+    # 1일에 받을 돈을 전달 말에 당겨 받은 것도 보이게 며칠 먼저부터 읽는다
+    start = date.fromisoformat(f"{last_full_months(today)[0]}-01") - timedelta(days=SAME_DAYS)
     transactions, cursor = [], None
     while True:
-        page = backend.transactions_page(
-            user_id, f"{last_full_months(today)[0]}-01", today.isoformat(), cursor
-        )
+        page = backend.transactions_page(user_id, start.isoformat(), today.isoformat(), cursor)
         transactions += page["items"]
         cursor = page["nextCursor"]
         if cursor is None:
@@ -59,20 +59,25 @@ def _monthly_income(transactions: Iterable[dict], today: date) -> tuple[int, int
     # shortcut: 매주 들어오는 돈도 매달 들어온 것으로 볼 수 있다, 사용자에게 날짜를 확인받지 않게 되면 고친다
     rows = [(date.fromisoformat(i["date"]), i["amount"]) for i in incomes(transactions)]
     months = last_full_months(today)
-    latest = [(amount, day) for day, amount in rows if f"{day:%Y-%m}" == months[-1]]
-    for amount, last in sorted(latest, reverse=True):
+    # 1일에 받을 돈을 당겨 받으면 지난달에는 그 돈이 없을 수 있어 세 달에서 모두 찾는다
+    candidates = [(amount, day) for day, amount in rows if f"{day:%Y-%m}" in months]
+    for usual_amount, usual in sorted(candidates, reverse=True):
         found = [
-            next((d for d, a in rows if _is_same_income(d, a, month, last.day, amount)), None)
+            next((r for r in rows if _is_same_income(*r, month, usual.day, usual_amount)), None)
             for month in months
         ]
-        if all(found):
+        # 비슷한 금액인지는 가장 최근 달에 받은 돈과 견준다
+        if all(found) and all(
+            _is_same_income(*row, month, usual.day, found[-1][1])
+            for row, month in zip(found, months, strict=True)
+        ):
             break
     else:
         return None
     # 주말이라 당겨 받았거나 2월 말일에 받은 달이 있어도 원래 날짜가 남게 가운데 값을 쓴다
-    days = sorted(d.day for d in found)
+    days = sorted(day.day for day, _ in found)
     # 31일에 받은 달이 있으면 말일이다. 다만 1일에 받을 돈을 12/31에 당겨 받은 것은 말일이 아니다
-    return (31 if days[-1] == 31 and days[1] >= 29 else days[1]), amount
+    return (31 if days[-1] == 31 and days[1] >= 29 else days[1]), found[-1][1]
 
 
 def next_income_date(transactions: Iterable[dict], today: date) -> date | None:
@@ -130,6 +135,7 @@ def read_cashflow(
         "nextIncomeDate": expected and expected.isoformat(),
         # 30일 입금도 2월에는 2/28이라, 3월에 30일인지 말일인지 알려면 원래 날짜가 있어야 한다
         "incomeDay": monthly[0] if monthly and expected == guess else None,
+        "incomeAmount": monthly[1] if monthly else None,
     }
 
 
@@ -238,5 +244,8 @@ def _balance_on(cashflow: dict, due: str, today: date) -> int:
     usual = cashflow.get("incomeDay") or (31 if is_month_end else payday.day)
     arrived = day >= _day_of(f"{day:%Y-%m}", usual)
     times = (day.year - payday.year) * 12 + day.month - payday.month + arrived
-    income = sum(cashflow["monthlyIn"].values()) // len(cashflow["monthlyIn"])
+    # 매달 받는 돈을 찾았으면 그 돈만 센다. 평균에는 한 번 크게 들어온 돈도 섞인다
+    income = cashflow.get("incomeAmount") or (
+        sum(cashflow["monthlyIn"].values()) // len(cashflow["monthlyIn"])
+    )
     return cashflow["balance"] + income * times

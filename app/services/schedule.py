@@ -21,6 +21,15 @@ def schedule_errors(installments: list[dict], rows: list[dict], today: date) -> 
         errors.append(f"없거나 이미 끝난 회차다: {unknown}")
     if any(row["amount"] <= 0 for row in rows):
         errors.append("금액은 0보다 커야 한다")
+    left = {i["label"]: remaining(i) for i in unfinished}
+    moved = [
+        label
+        for label in sorted(now & new)
+        if sum(row["amount"] for row in rows if row["label"] == label) != left[label]
+    ]
+    # 합계까지 달라진 안은 사용자가 시킨 것일 수 있어 자동 확인에 맡긴다
+    if moved and sum(row["amount"] for row in rows) == sum(left.values()):
+        errors.append(f"회차끼리 금액을 옮길 수 없다. 회차마다 남은 돈을 그대로 둔다: {moved}")
     dues = [row["due"] for row in rows]
     if any(due < today.isoformat() for due in dues):
         errors.append(f"오늘({today})보다 이른 날짜가 있다")

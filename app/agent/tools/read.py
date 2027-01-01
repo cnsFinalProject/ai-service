@@ -49,7 +49,7 @@ def get_cashflow_summary(runtime: ToolRuntime[AgentContext]) -> dict:
     """
     ctx = runtime.context
     summary = read_cashflow(ctx.backend, ctx.user_id, ctx.today)
-    del summary["incomeDay"]  # 계산에만 쓴다. 모델은 nextIncomeDate만 본다
+    del summary["incomeDay"], summary["incomeAmount"]  # 계산에만 쓴다. 모델은 안 본다
     memory = ctx.memories.get((None, "NEXT_INCOME_DATE"))
     if memory and not memory.is_past(ctx.today):
         summary["rememberedIncomeDate"] = {

@@ -75,6 +75,8 @@ def test_month_end_income_stays_at_month_end():
         (("2026-11-30", "2026-12-31", "2027-01-31"), date(2027, 2, 1), 31),
         # 1일에 받을 돈을 12/31에 당겨 받아도 말일이 아니다
         (("2026-12-01", "2026-12-31", "2027-02-01"), date(2027, 3, 2), 1),
+        (("2026-12-01", "2027-01-01", "2027-01-31"), date(2027, 3, 2), 1),
+        (("2026-11-30", "2027-01-01", "2027-02-01"), date(2027, 3, 2), 1),
     ],
 )
 def test_income_day_keeps_the_original_day(days, today, income_day):
@@ -84,6 +86,25 @@ def test_income_day_keeps_the_original_day(days, today, income_day):
         {"direction": "IN", "date": d, "amount": 200000, "isBarobaro": False} for d in days
     ]
     assert read_cashflow(backend, 1, today)["incomeDay"] == income_day
+
+
+def test_one_big_deposit_is_not_counted_as_next_months_income():
+    """월급 20만 원 사이에 500만 원이 한 번 들어왔어도 다음 달에는 20만 원만 들어온다고 본다."""
+    backend = FakeBackend()
+    backend.balance[1] = 70000
+    backend.transactions[1] = [
+        {"direction": "IN", "date": d, "amount": amount, "isBarobaro": False}
+        for d, amount in [
+            ("2026-11-10", 200000),
+            ("2026-12-10", 200000),
+            ("2027-01-10", 200000),
+            ("2027-01-20", 5000000),
+        ]
+    ]
+    cashflow = read_cashflow(backend, 1, TODAY)
+    assert cashflow["incomeAmount"] == 200000
+    short = first_shortfall(cashflow, [("2027-03-15", 1, 1500000)], TODAY)
+    assert short == {"month": "2027-03", "amount": 1230000}
 
 
 def test_income_on_the_30th_counts_on_march_30th():
