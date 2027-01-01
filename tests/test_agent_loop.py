@@ -87,6 +87,7 @@ def test_loop_reads_then_saves():
         "balance": 70000,
         "monthlyIn": {"2026-11": 200000, "2026-12": 210000, "2027-01": 190000},
         "nextIncomeDate": "2027-03-05",
+        "lateIncomeDate": None,
     }
     assert results[-1] == {"ok": True}
     item = result["draft"]["items"][0]
@@ -274,6 +275,21 @@ def test_only_unknown_income_skips_the_payable_check():
     result, results = run(*finish(), backend=PoorWithoutIncome())
     assert results[0]["incomeUnknown"] is True
     assert results[0]["shortfall"] is not None
+    assert result["draft"]["warnings"] == [{"code": "INCOME_UNKNOWN"}]
+
+
+def test_irregular_income_warns_instead_of_failing():
+    class Irregular(FakeBackend):
+        def repayment_outlook(self, user_id):
+            return {"balance": -10_000_000}
+
+        def transactions_page(self, *args):
+            days = ["2026-11-03", "2026-12-19", "2027-01-27"]
+            item = {"direction": "IN", "amount": 300000, "isBarobaro": False}
+            return {"items": [{**item, "date": day} for day in days], "nextCursor": None}
+
+    result, results = run(*finish(), backend=Irregular())
+    assert results[0]["incomeUnknown"] is True
     assert result["draft"]["warnings"] == [{"code": "INCOME_UNKNOWN"}]
 
 

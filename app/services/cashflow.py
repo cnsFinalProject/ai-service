@@ -110,6 +110,19 @@ def _day_of(month: str, day: int) -> date:
     return date(year, number, min(day, monthrange(year, number)[1]))
 
 
+def _late_income_date(transactions: list[dict], today: date) -> date | None:
+    """입금일을 못 찾았을 때 늦게 잡는 날. 이번 달 몫이 이미 들어왔으면 다음 달 말일로 본다."""
+    monthly = monthly_income(transactions, last_full_months(today))
+    if not any(monthly.values()):
+        return None
+    this_month = f"{today:%Y-%m}"
+    end = _day_of(this_month, 31)
+    received = monthly_income(transactions, [this_month])[this_month]
+    if today < end and received < min(monthly.values()):
+        return end
+    return _day_of(f"{end + timedelta(days=1):%Y-%m}", 31)
+
+
 def read_cashflow(
     backend: FakeBackend,
     user_id: int,
@@ -129,10 +142,12 @@ def read_cashflow(
     guess = next_income_date(transactions, today)
     monthly = _monthly_income(transactions, today)
     expected = told_income or guess
+    late = None if expected else _late_income_date(transactions, today)
     return {
         "balance": backend.repayment_outlook(user_id)["balance"],
         "monthlyIn": monthly_income(transactions, last_full_months(today)),
         "nextIncomeDate": expected and expected.isoformat(),
+        "lateIncomeDate": late and late.isoformat(),
         # 30일 입금도 2월에는 2/28이라, 3월에 30일인지 말일인지 알려면 원래 날짜가 있어야 한다
         "incomeDay": monthly[0] if monthly and expected == guess else None,
         "incomeAmount": monthly[1] if monthly else None,
@@ -236,7 +251,8 @@ def _balance_on(cashflow: dict, due: str, today: date) -> int:
     # shortcut: 한 달 입금이 모두 다음 입금일과 같은 날짜에 들어온다고 본다,
     # 월급이 두 번으로 나뉘는 사람이 많으면 입금마다 날짜를 따로 어림한다
     day = max(date.fromisoformat(due), today)
-    payday = date.fromisoformat(cashflow.get("nextIncomeDate") or date.max.isoformat())
+    known = cashflow.get("nextIncomeDate")
+    payday = date.fromisoformat(known or cashflow.get("lateIncomeDate") or date.max.isoformat())
     if day < payday:
         return cashflow["balance"]
     # 원래 날짜를 모르면, 그달의 말일에 들어올 돈은 다음 달에도 말일로 본다 (2/28 다음은 3/31)
@@ -248,4 +264,6 @@ def _balance_on(cashflow: dict, due: str, today: date) -> int:
     income = cashflow.get("incomeAmount") or (
         sum(cashflow["monthlyIn"].values()) // len(cashflow["monthlyIn"])
     )
+    if not known:
+        income = min(cashflow["monthlyIn"].values())  # 날짜도 모르니 가장 적게 들어온 달만큼만 센다
     return cashflow["balance"] + income * times

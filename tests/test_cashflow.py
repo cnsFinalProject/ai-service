@@ -107,6 +107,27 @@ def test_one_big_deposit_is_not_counted_as_next_months_income():
     assert short == {"month": "2027-03", "amount": 1230000}
 
 
+def test_irregular_income_counts_the_smallest_month_at_month_end():
+    backend = FakeBackend()
+    backend.balance[1] = 70000
+    days = [("2026-11-03", 300000), ("2026-12-19", 200000), ("2027-01-27", 500000)]
+
+    def read(*more):
+        backend.transactions[1] = [
+            {"direction": "IN", "date": day, "amount": amount, "isBarobaro": False}
+            for day, amount in [*days, *more]
+        ]
+        return read_cashflow(backend, 1, TODAY)
+
+    cashflow = read()
+    assert (cashflow["nextIncomeDate"], cashflow["lateIncomeDate"]) == (None, "2027-02-28")
+    assert first_shortfall(cashflow, [("2027-02-27", 1, 70001)], TODAY)["amount"] == 1
+    assert first_shortfall(cashflow, [("2027-03-30", 1, 270001)], TODAY)["amount"] == 1
+    assert first_shortfall(cashflow, [("2027-03-31", 1, 470000)], TODAY) is None
+    # 이번 달 몫이 이미 잔액에 들어 있으면 두 번 세지 않는다
+    assert read(("2027-02-08", 200000))["lateIncomeDate"] == "2027-03-31"
+
+
 def test_income_on_the_30th_counts_on_march_30th():
     cashflow = CASHFLOW | {"nextIncomeDate": "2027-02-28", "incomeDay": 30}
     assert first_shortfall(cashflow, [("2027-03-29", 1, 270001)], TODAY)["amount"] == 1
