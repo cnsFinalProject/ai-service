@@ -4,6 +4,7 @@ from datetime import date
 
 import pytest
 from langgraph.checkpoint.memory import InMemorySaver
+from langgraph.types import Command
 from sqlalchemy import select, text
 
 from app.agent.context import AgentContext
@@ -113,6 +114,17 @@ def test_second_question_in_one_reply_is_refused():
         {"messages": [("user", "요청안")]}, {"configurable": {"thread_id": "1"}}, context=context
     )
     assert [i.value["topic"] for i in result["__interrupt__"]] == ["NEXT_INCOME_DATE"]
+
+
+def test_the_refused_question_can_be_asked_again():
+    share = ("ask_user", {"topic": "SHARE_DELAY", "contract_id": 2})
+    both = calls(("ask_user", {"topic": "NEXT_INCOME_DATE"}), share)
+    agent = build_agent(FakeModel(messages=iter([both, calls(share)])), InMemorySaver())
+    context = AgentContext(7, TODAY, with_second_contract(FakeBackend()))
+    thread = {"configurable": {"thread_id": "1"}}
+    agent.invoke({"messages": [("user", "요청안")]}, thread, context=context)
+    result = agent.invoke(Command(resume="3/5"), thread, context=context)
+    assert [i.value["topic"] for i in result["__interrupt__"]] == ["SHARE_DELAY"]
 
 
 def deposits(*rows: tuple[str, int]) -> list[dict]:

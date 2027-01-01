@@ -31,6 +31,7 @@ from app.schemas.assistant import AnswerIn, MemoryIn, ReviseIn, RunIn, SettingsI
 from app.services.cashflow import first_shortfall, read_cashflow, read_dues
 from app.services.latest import can_select, read_latest
 from app.services.memories import (
+    answered_income_date,
     get_memory,
     list_memories,
     load_memories,
@@ -221,14 +222,25 @@ def answer_run(
         # 기억하기 전에 읽는다. 이 답까지 기억으로 넘기면 멈춘 질문이 답을 받지 않고 지나간다
         memories = load_memories(session, user_id)
         answer = answer_question(run, body.question_id, body.value, body.remember)
-        # 「잘 모르겠어요」를 기억하면 다음부터 영영 묻지 않는다
-        if body.remember and answer != UNKNOWN:
-            remember_answer(session, user_id, run.questions[-1])
+        told_income = answered_income_date(session, run, today)
+        question = run.questions[-1]
+        # 「잘 모르겠어요」나 날짜로 못 읽는 입금일을 기억하면 다음부터 영영 묻지 않는다
+        readable = question.topic != "NEXT_INCOME_DATE" or told_income
+        if body.remember and answer != UNKNOWN and readable:
+            remember_answer(session, user_id, question)
         chosen = {c.contract_id for c in run.contracts}
         response, run_sn = {"status": run.status}, run.id
         revising = run.kind == "REVISE"
     context = AgentContext(
-        user_id, today, backend, memories, sessions, embedder, revising, frozenset(chosen)
+        user_id,
+        today,
+        backend,
+        memories,
+        sessions,
+        embedder,
+        revising,
+        frozenset(chosen),
+        told_income,
     )
     step = Command(resume=answer)
     background.add_task(
@@ -289,6 +301,7 @@ def revise_draft(
         response, run_id = _started(run), run.id
         step = revise_request(draft, text)
         memories = load_memories(session, user_id)
+        told_income = answered_income_date(session, run, today)
     context = AgentContext(
         user_id,
         today,
@@ -298,6 +311,7 @@ def revise_draft(
         embedder,
         revising=True,
         chosen=frozenset(chosen),
+        told_income=told_income,
     )
     background.add_task(
         execute, sessions, model, checkpointer, context, run_id, chosen, step, fallback

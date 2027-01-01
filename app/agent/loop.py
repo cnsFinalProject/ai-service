@@ -93,11 +93,21 @@ def stop_when_saved(state, runtime):
 
 
 def _is_repeated(tool_call: dict, messages: list) -> bool:
+    # 질문이 둘이라 돌려보낸 것은 물은 적이 없다. 다음 답에서 똑같이 다시 물을 수 있다
+    not_asked = {
+        m.tool_call_id
+        for m in messages
+        if isinstance(m, ToolMessage)
+        and m.status == "error"
+        and "ONE_QUESTION_AT_A_TIME" in str(m.content)
+    }
     for message in messages:
         if isinstance(message, AIMessage):
             for earlier in message.tool_calls:
                 if earlier["id"] == tool_call["id"]:
                     return False
+                if earlier["id"] in not_asked:
+                    continue
                 if (earlier["name"], earlier["args"]) == (tool_call["name"], tool_call["args"]):
                     return True
     return False

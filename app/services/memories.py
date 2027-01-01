@@ -12,10 +12,10 @@ from sqlalchemy.orm import Session
 
 from app.clients.fake import FakeBackend
 from app.core.errors import AppError
-from app.db.models import Memory, Question
+from app.db.models import Draft, Memory, Question, Run
 
 FULL_DAY = re.compile(r"(\d{4})\s*[-/.년]\s*(\d{1,2})\s*[-/.월]\s*(\d{1,2})")
-MONTH_DAY = re.compile(r"(\d{1,2})\s*[/월]\s*(\d{1,2})")
+MONTH_DAY = re.compile(r"(\d{1,2})\s*[-/.월]\s*(\d{1,2})")
 
 
 @dataclass(frozen=True)
@@ -25,7 +25,7 @@ class Remembered:
 
     def day(self) -> date | None:
         """답에 적힌 날. 연도가 없으면 기억한 날 뒤로 처음 오는 그 날짜로 본다."""
-        # shortcut: 「2027-03-05」·「3/5」·「3월 5일」만 알아본다, 다른 모양이 쌓이면 답을 날짜로 받는다
+        # shortcut: 「2027-03-05」·「3/5」·「3.5」·「3월 5일」만 알아본다, 다른 모양이 쌓이면 답을 날짜로 받는다
         found = FULL_DAY.search(self.value) or MONTH_DAY.search(self.value)
         if not found:
             return None
@@ -62,6 +62,19 @@ def told_income_date(
         return None
     day = memory.day()
     return day if day and day > today else None
+
+
+def answered_income_date(session: Session, run: Run, today: date) -> date | None:
+    """이 실행에서 답한 다음 입금일. 고치는 실행은 묻지 않아서 고치기 전 실행의 답을 쓴다."""
+    for question in reversed(run.questions):
+        if question.topic == "NEXT_INCOME_DATE" and question.answer:
+            answered = question.answered_at.astimezone(ZoneInfo("Asia/Seoul")).date()
+            told = Remembered(question.answer, min(answered, today))
+            return told_income_date({(None, question.topic): told}, today)
+    if run.base_draft_id is None:
+        return None
+    base = session.get_one(Draft, run.base_draft_id)
+    return answered_income_date(session, session.get_one(Run, base.run_id), today)
 
 
 def remember_answer(session: Session, user_id: int, question: Question) -> None:

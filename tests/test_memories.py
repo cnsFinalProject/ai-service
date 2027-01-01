@@ -63,6 +63,9 @@ def values(sessions) -> list[str]:
         ("2027년 2월 10일", True),
         ("2027-03-05", False),
         ("월말쯤", False),
+        ("3.10", False),
+        ("2-10", True),
+        ("2027.02.10", True),
     ],
 )
 def test_a_remembered_date_expires(value, past):
@@ -98,7 +101,14 @@ def test_remembered_answer_is_saved_and_the_run_goes_on(on, sessions):  # noqa: 
     assert memory["lenderName"] is None
 
 
-@pytest.mark.parametrize("body", [{"value": "3/5"}, {"value": UNKNOWN, "remember": True}])
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"value": "3/5"},
+        {"value": UNKNOWN, "remember": True},
+        {"value": "다음 주", "remember": True},  # 날짜로 못 읽으면 기억해도 쓸 데가 없다
+    ],
+)
 def test_answer_is_not_remembered(on, sessions, body):  # noqa: F811
     run_id, question_id = ask(on)
     replies(*finish())

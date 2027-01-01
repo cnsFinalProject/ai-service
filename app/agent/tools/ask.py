@@ -82,7 +82,7 @@ def _asked(messages: list) -> int:
 def _due_in_short_month(ctx: AgentContext) -> set[int]:
     """모자라는 달까지 갚을 돈이 남은 약속들. 연체된 회차도 그달에 낼 돈이다."""
     dues, _ = read_dues(ctx.backend, ctx.user_id)
-    told = told_income_date(ctx.memories, ctx.today)
+    told = ctx.told_income or told_income_date(ctx.memories, ctx.today)
     cashflow = read_cashflow(ctx.backend, ctx.user_id, ctx.today, told)
     shortfall = first_shortfall(cashflow, dues, ctx.today)
     if shortfall is None:

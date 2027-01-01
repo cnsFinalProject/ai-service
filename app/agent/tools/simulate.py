@@ -46,7 +46,7 @@ def make_plan(ctx: AgentContext, after: dict[int, list[dict]]) -> tuple[dict, li
     if reasons:
         return {}, reasons
     dues, unread = read_dues(ctx.backend, ctx.user_id, after)
-    told = told_income_date(ctx.memories, ctx.today)
+    told = ctx.told_income or told_income_date(ctx.memories, ctx.today)
     cashflow = read_cashflow(ctx.backend, ctx.user_id, ctx.today, told, income_required=False)
     shortfall = first_shortfall(cashflow, dues, ctx.today)
     # 들어올 돈을 모르면 모자란다는 계산도 믿을 수 없다. 막지 않고 경고를 달아 저장한다
