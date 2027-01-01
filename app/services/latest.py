@@ -17,7 +17,6 @@ from app.services.cashflow import (
     short_contracts,
 )
 from app.services.memories import load_memories, told_income_date
-from app.services.runs import expire_runs
 from app.services.settings import get_setting
 
 
@@ -38,12 +37,13 @@ def read_latest(session: Session, user_id: int, backend: FakeBackend, today: dat
     }
     if not view["assistantEnabled"]:
         return view  # 동의 전에는 약속 · 잔액 · 거래내역을 읽지 않는다
-    expire_runs(session, user_id, backend, today)
     if run := _newest(session, Run, user_id):
         view["run"] = _run(run)
         if run.status == "NEEDS_USER":
             view["question"] = _question(run.questions[-1], user_id, backend, today)
-    if draft := _newest(session, Draft, user_id):
+    # 고친 뒤에 보낸 소식이 온 경우 새 것보다 보낸 것을 보여준다
+    sent = select(Draft).where(Draft.user_id == user_id, Draft.status == "SENT")
+    if draft := session.scalar(sent) or _newest(session, Draft, user_id):
         view["draft"] = _draft(draft)
         view["lastRejection"] = _last_rejection(session, draft)
     view["contracts"] = _contracts(session, user_id, backend, today)

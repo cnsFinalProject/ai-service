@@ -7,7 +7,7 @@ from datetime import date
 from threading import Event, Thread
 from uuid import UUID
 
-from confluent_kafka import Consumer, Message, TopicPartition
+from confluent_kafka import Consumer, KafkaException, Message, TopicPartition
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.clients.fake import FakeBackend
@@ -82,7 +82,10 @@ class EventWorker:
                 self._receive(consumer, message)
             except Exception as error:  # noqa: BLE001 - 처리도 옮겨 보내기도 못 했으니 다시 읽는다
                 log.error("%s 다시 읽음: %s", _where(message), type(error).__name__)
-                consumer.seek(_position(message))
+                try:
+                    consumer.seek(_position(message))
+                except KafkaException as lost:  # 파티션을 잃었으면 새로 맡은 쪽이 읽는다
+                    log.error("%s 되돌리지 못함: %s", _where(message), type(lost).__name__)
                 self.stopping.wait(1)
         consumer.close()
 

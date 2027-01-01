@@ -149,6 +149,9 @@ def change_settings(body: SettingsIn, user_id: UserId, sessions: Sessions) -> di
 @router.get("/runs/latest")
 def latest(user_id: UserId, sessions: Sessions, backend: Backend, today: Today) -> dict:
     with sessions.begin() as session:
+        if get_setting(session, user_id)["enabled"]:
+            expire_runs(session, user_id, backend, today)
+    with sessions.begin() as session:
         return read_latest(session, user_id, backend, today)
 
 

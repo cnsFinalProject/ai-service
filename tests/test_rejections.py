@@ -14,7 +14,7 @@ from app.clients.fake import TODAY
 from app.db.models import Rejection
 from app.main import app
 from app.services.rejections import search_rejections
-from app.services.settings import forget_user, turn_off
+from app.services.settings import forget_user, turn_off, turn_on
 from tests.test_agent_loop import FakeModel, calls, finish
 from tests.test_ask import with_second_contract
 from tests.test_run_api import BASE, READ, backend, client, on, run  # noqa: F401 - 픽스처
@@ -43,7 +43,10 @@ class DownEmbedder(FakeEmbedder):
 
 
 @pytest.fixture
-def embedder():
+def embedder(sessions):
+    with sessions.begin() as session:
+        turn_on(session, 7, "v1")
+        turn_on(session, 8, "v1")
     return FakeEmbedder()
 
 
@@ -140,3 +143,17 @@ def test_withdrawal_erases_reasons_on_both_sides_but_turning_off_keeps_them(sess
     with sessions.begin() as session:
         forget_user(session, 7)
     assert left() == {3}
+
+
+def test_reasons_are_not_saved_again_after_withdrawal(sessions, embedder):
+    embed = type(embedder).embed_documents
+
+    class Leaving(FakeEmbedder):
+        def embed_documents(self, *args, **kwargs):
+            with sessions.begin() as session:
+                forget_user(session, 7)
+            return embed(self, *args, **kwargs)
+
+    search(sessions, Leaving(), [rejection(1, "이유")])
+    with sessions() as session:
+        assert session.scalars(select(Rejection)).all() == []

@@ -7,11 +7,13 @@ import pytest
 from sqlalchemy import select
 
 from app.clients.fake import TODAY, FakeBackend
-from app.db.models import Draft, OutboxEvent, ShortfallCheck
+from app.core.errors import AppError
+from app.db.models import Draft, OutboxEvent, Run, ShortfallCheck
 from app.events import relay
 from app.schemas.events import ChangeAnswered, RepaymentCheck
 from app.services.events import check_repayment, is_new, record_answer
 from app.services.latest import read_latest
+from app.services.runs import discard
 from app.services.settings import turn_on
 from app.services.signals import add_signal
 from tests.test_agent_loop import calls, finish
@@ -216,3 +218,55 @@ def test_withdrawn_draft_can_be_sent_again(sessions, helper_on, draft_id):
 
 def test_rejection_with_a_reason_code_is_accepted(sessions, helper_on, draft_id):
     assert _tell(sessions, draft_id, "REJECTED", reasonCode="DATE")[0] == "REJECTED"
+
+
+def _discard(sessions, draft_id):
+    with sessions.begin() as session:
+        discard(session.scalars(select(Draft).where(Draft.draft_id == draft_id)).one())
+
+
+def test_late_sent_brings_back_a_discarded_draft(sessions, helper_on, draft_id):
+    _discard(sessions, draft_id)
+    status, change_id, sent_at, ended_at = _tell(sessions, draft_id, "SENT")
+    assert (status, change_id, ended_at) == ("SENT", 31, None)
+    assert sent_at
+
+
+def test_late_sent_wins_over_the_newer_draft(sessions, helper_on, draft_id):
+    _discard(sessions, draft_id)
+    read = calls(
+        ("list_my_contracts", {}),
+        ("get_installments", {"contract_id": 1}),
+        ("get_cashflow_summary", {}),
+    )
+    run_loop(sessions, start(sessions), [read, *finish()])
+    _tell(sessions, draft_id, "SENT")
+    with sessions() as session:
+        assert session.scalars(select(Draft.status).order_by(Draft.id)).all() == [
+            "SENT",
+            "DISCARDED",
+        ]
+        view = read_latest(session, 7, FakeBackend(), TODAY)
+    assert view["draft"]["draftId"] == draft_id
+
+
+def test_sent_draft_blocks_a_new_run(sessions, helper_on, draft_id):
+    _tell(sessions, draft_id, "SENT")
+    with pytest.raises(AppError) as refused:
+        start(sessions)
+    assert (refused.value.code, refused.value.details) == ("INVALID_STATE", {"status": "SENT"})
+
+
+def test_draft_sent_during_a_run_is_not_replaced(sessions, helper_on, draft_id):
+    run_id = start(sessions)
+    _tell(sessions, draft_id, "SENT")
+    read = calls(
+        ("list_my_contracts", {}),
+        ("get_installments", {"contract_id": 1}),
+        ("get_cashflow_summary", {}),
+    )
+    run_loop(sessions, run_id, [read, *finish()])
+    with sessions() as session:
+        run = session.get(Run, run_id)
+        assert (run.status, run.error_code) == ("FAILED", "STOPPED_BY_USER")
+        assert session.scalars(select(Draft.status)).all() == ["SENT"]

@@ -3,7 +3,7 @@
 from datetime import UTC, date, datetime
 from uuid import UUID
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
@@ -94,6 +94,14 @@ def record_answer(session: Session, event: ChangeAnswered) -> None:
             if all(i.change_id is None for i in draft.items):
                 draft.status, draft.sent_at = "READY", None
         return
+    if draft.status == "DISCARDED":
+        # 보낸 소식이 오기 전에 버리거나 고친 요청안도 실제로는 보낸 것이다
+        draft.status, draft.ended_at = "READY", None
+        session.execute(
+            update(Draft)
+            .where(Draft.user_id == draft.user_id, Draft.status == "READY", Draft.id != draft.id)
+            .values(status="DISCARDED", ended_at=now)
+        )
     if event.answer in ("SENT", "APPLIED"):
         if draft.status in ("READY", "SENT"):
             item.change_id = event.changeId

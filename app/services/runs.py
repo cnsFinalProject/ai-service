@@ -64,6 +64,9 @@ def start_run(
 ) -> Run:
     """실행 한 줄과 체크한 약속을 넣는다. 모자람이 없으면 LLM 없이 바로 끝난 실행이 된다."""
     expire_runs(session, user_id, backend, today)
+    if _has_sent_draft(session, user_id):
+        # TODO(결정필요): 보낸 요청안이 있을 때의 오류 코드. 지금은 상태 오류로 알린다
+        raise AppError("INVALID_STATE", status="SENT")
     run = Run(
         user_id=user_id,
         kind="REVISE" if base_draft_id else "CREATE",
@@ -139,7 +142,15 @@ def answer_question(run: Run, question_id: UUID, value: str, remember: bool) -> 
     return question.answer
 
 
+def _has_sent_draft(session: Session, user_id: int) -> bool:
+    sent = select(Draft.id).where(Draft.user_id == user_id, Draft.status == "SENT")
+    return session.scalar(sent) is not None
+
+
 def succeed(session: Session, run: Run, draft: Draft) -> None:
+    if _has_sent_draft(session, run.user_id):
+        # 실행하는 동안 이전 요청안을 보냈다. 새 요청안을 남기면 보낸 요청이 가려진다
+        return fail(session, run, "STOPPED_BY_USER")
     _end(session, run, "SUCCEEDED")
     run.draft = draft
     if run.base_draft_id:
