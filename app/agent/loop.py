@@ -28,7 +28,7 @@ from app.agent.tools.rejections import search_past_rejections
 from app.agent.tools.save import save_draft
 from app.agent.tools.simulate import simulate_schedule
 from app.clients import BackendError
-from app.db.models import Draft
+from app.db.models import Draft, DraftItem
 
 SYSTEM_PROMPT = """너는 빌린 돈의 상환 일정 변경 요청안을 만드는 도우미다.
 - 약속 목록, 남은 회차, 최근 들어온 돈을 도구로 확인한 뒤 요청안을 만든다.
@@ -196,13 +196,22 @@ def first_request(
 
 
 def revise_request(draft: Draft, text: str) -> dict:
-    schedules = [{"contractId": i.contract_id, "schedule": i.after} for i in draft.items]
+    schedules = [{"contractId": i.contract_id, "schedule": _as_simulated(i)} for i in draft.items]
     request = (
         f"지금 요청안: {json.dumps(schedules, ensure_ascii=False)}\n"
         f"사용자의 부탁: {json.dumps(text, ensure_ascii=False)}\n"
         "이 부탁대로 요청안을 고쳐 주세요."
     )
     return {"messages": [("user", request)]}
+
+
+def _as_simulated(item: DraftItem) -> list[dict]:
+    """나눈 회차의 화면 이름(2-1 · 2-2)을 simulate_schedule이 받는 원래 이름(2)으로 되돌린다."""
+    originals = {row["label"] for row in item.before}
+    return [
+        row if row["label"] in originals else {**row, "label": row["label"].rpartition("-")[0]}
+        for row in item.after
+    ]
 
 
 def stream_draft(
