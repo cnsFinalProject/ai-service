@@ -17,12 +17,21 @@ def borrowed_contract(ctx: AgentContext, contract_id: int) -> dict:
     raise BackendError("CONTRACT_NOT_FOUND")
 
 
+PENDING_FIELDS = ("changeId", "type", "status")
+
+
 @tool
 def list_my_contracts(runtime: ToolRuntime[AgentContext]) -> list[dict]:
     """빌린 약속 목록과 진행 중인 변경 요청, 남은 요청 횟수를 본다."""
     ctx = runtime.context
     return [
-        {key: contract[key] for key in ("contractId", "pendingChange", "limits")}
+        {
+            "contractId": contract["contractId"],
+            # 요청에 적은 말에는 이름이나 계좌가 있을 수 있어 LLM에 보내지 않는다
+            "pendingChange": contract["pendingChange"]
+            and {k: v for k, v in contract["pendingChange"].items() if k in PENDING_FIELDS},
+            "limits": contract["limits"],
+        }
         for contract in ctx.backend.borrowed_contracts(ctx.user_id)
     ]
 

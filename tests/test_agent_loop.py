@@ -1,6 +1,7 @@
 import json
 from datetime import date
 from itertools import count
+from types import SimpleNamespace
 
 import pytest
 from langchain.agents.middleware.model_call_limit import ModelCallLimitExceededError
@@ -289,3 +290,11 @@ def test_check_failure_is_fed_back_twice_then_fails():
     too_long = save(late, {**TEXT, "message": "가" * 101})
     with pytest.raises(DraftCheckFailed):
         run(late, too_long, *tries)
+
+
+def test_message_of_a_pending_change_is_not_shown_to_the_model():
+    change = {"changeId": 5, "type": "POSTPONE", "status": "PENDING"}
+    backend = FakeBackend()
+    backend.contracts[7][0]["pendingChange"] = change | {"message": "계좌 110-1234-567890"}
+    runtime = SimpleNamespace(context=AgentContext(7, date(2027, 2, 21), backend, {}))
+    assert list_my_contracts.func(runtime)[0]["pendingChange"] == change

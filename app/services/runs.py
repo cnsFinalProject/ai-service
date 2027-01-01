@@ -20,9 +20,9 @@ from app.services.signals import add_signal
 RUN_SECONDS = 60
 ANSWER_HOURS = 24
 # 직접 쓴 답에 섞인 계좌번호 · 전화번호 · 주민번호. LLM에 보내지도 저장하지도 않는다. 날짜는 8자리다
-LONG_NUMBER = re.compile(r"\d(?:[ -]{0,3}\d){9,}")
+LONG_NUMBER = re.compile(r"\d(?:(?:[ -]{0,3}|[._·]|(?<=\d\d)\)[ -]?)\d){9,}")
 # 날짜 옆 금액까지 가리지 않게 먼저 떼어 낸다
-DATE = re.compile(r"((?<![\d-])20\d\d-\d\d-\d\d(?![\d-]))")
+DATE = re.compile(r"((?<![\d.-])(?:20\d\d-\d\d-\d\d|(?:20\d\d\.)?\d{1,2}\.\d{1,2})(?![\d-]|\.\d))")
 STEPS = [
     "약속 읽기",
     "남은 회차와 변경 요청 횟수 보기",
