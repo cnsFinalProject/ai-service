@@ -117,6 +117,7 @@ def test_remembered_answer_is_saved_and_the_run_goes_on(on, sessions):  # noqa: 
     [memory] = on.get(MEMORIES).json()["memories"]
     assert (memory["question"], memory["value"]) == ("다음 돈은 언제 들어와요?", "3/5")
     assert memory["lenderName"] is None
+    assert memory["topic"] == "NEXT_INCOME_DATE"
 
 
 @pytest.mark.parametrize(

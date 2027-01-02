@@ -114,6 +114,7 @@ def list_memories(session: Session, user_id: int, backend: FakeBackend) -> list[
         {
             "memoryId": m.memory_id,
             "lenderName": names.get(m.lender_id),
+            "topic": m.topic,
             "question": m.question,
             "value": m.value,
             "updatedAt": m.updated_at,
