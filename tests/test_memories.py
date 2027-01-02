@@ -72,6 +72,24 @@ def test_a_remembered_date_expires(value, past):
     assert Remembered(value, date(2027, 2, 1)).is_past(date(2027, 2, 21)) is past
 
 
+@pytest.mark.parametrize(
+    ("value", "day"),
+    [
+        ("3.5", date(2027, 3, 5)),
+        ("3-5.", date(2027, 3, 5)),
+        ("3.5에 들어와요", date(2027, 3, 5)),
+        ("3/5쯤", date(2027, 3, 5)),
+        ("2-3일 뒤", None),
+        ("1.5주 뒤", None),
+        ("3-4일 뒤에 들어와요", None),
+        ("10-15 사이", None),
+    ],
+)
+def test_a_length_of_time_is_not_read_as_a_date(value, day):
+    """「2-3일 뒤」를 2월 3일로 읽으면 내년까지 들어올 돈이 없다고 계산한다."""
+    assert Remembered(value, date(2027, 2, 10)).day() == day
+
+
 def test_home_alert_and_run_use_the_remembered_income_date(on, backend, sessions):  # noqa: F811
     """2/25에 들어온다고 했으면 2/28에 낼 돈은 화면 · 알림 · 실행 모두 모자라지 않는다."""
 

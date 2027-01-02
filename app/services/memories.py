@@ -15,7 +15,9 @@ from app.core.errors import AppError
 from app.db.models import Draft, Memory, Question, Run
 
 FULL_DAY = re.compile(r"(\d{4})\s*[-/.년]\s*(\d{1,2})\s*[-/.월]\s*(\d{1,2})")
-MONTH_DAY = re.compile(r"(\d{1,2})\s*[-/.월]\s*(\d{1,2})")
+MONTH_DAY = re.compile(r"(\d{1,2})\s*[/월]\s*(\d{1,2})")
+# 「2-3일 뒤」·「1.5주 뒤」는 날짜가 아니라서, 점과 줄표는 날짜만 적었을 때만 읽는다
+SHORT_DAY = re.compile(r"\s*(\d{1,2})\s*[-.]\s*(\d{1,2})\s*(?:\.|에.*)?\s*")
 
 
 @dataclass(frozen=True)
@@ -26,7 +28,11 @@ class Remembered:
     def day(self) -> date | None:
         """답에 적힌 날. 연도가 없으면 기억한 날 뒤로 처음 오는 그 날짜로 본다."""
         # shortcut: 「2027-03-05」·「3/5」·「3.5」·「3월 5일」만 알아본다, 다른 모양이 쌓이면 답을 날짜로 받는다
-        found = FULL_DAY.search(self.value) or MONTH_DAY.search(self.value)
+        found = (
+            FULL_DAY.search(self.value)
+            or MONTH_DAY.search(self.value)
+            or SHORT_DAY.fullmatch(self.value)
+        )
         if not found:
             return None
         *years, month, day = map(int, found.groups())
