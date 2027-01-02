@@ -157,6 +157,8 @@ def test_cashflow_tells_the_remembered_income_date(value, shown):
     _, results = run(calls(("get_cashflow_summary", {})), *finish(), memories=memories)
     expected = {"remembered": "2027-02-01", "answer": value} if shown else None
     assert results[0].get("rememberedIncomeDate") == expected
+    # 일정 계산이 쓰는 날과 모델이 보는 날이 같아야 한다
+    assert (results[0]["nextIncomeDate"] == "2027-03-04") is shown
 
 
 def test_plan_uses_the_remembered_income_date():

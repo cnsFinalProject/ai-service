@@ -5,6 +5,7 @@ from langchain.tools import ToolRuntime, tool
 from app.agent.context import AgentContext
 from app.clients import BackendError
 from app.services.cashflow import read_cashflow, remaining
+from app.services.memories import told_income_date
 
 INSTALLMENT_FIELDS = ("label", "due", "amount", "paidAmount", "pendingAmount", "status")
 
@@ -53,12 +54,14 @@ def get_installments(contract_id: int, runtime: ToolRuntime[AgentContext]) -> di
 def get_cashflow_summary(runtime: ToolRuntime[AgentContext]) -> dict:
     """지금 잔액, 최근 3달의 월별 입금 합계, 다음 돈이 들어올 것 같은 날(nextIncomeDate)을 본다.
 
+    사용자가 입금일을 알려 줬으면 nextIncomeDate는 그날이다.
     nextIncomeDate를 못 찾으면 lateIncomeDate에 늦게 잡은 날을 준다. 계산도 그날로 한다.
     사용자가 기억해 달라고 한 입금일이 있으면 rememberedIncomeDate로 같이 준다
     (answer = 답, remembered = 그 답을 한 날).
     """
     ctx = runtime.context
-    summary = read_cashflow(ctx.backend, ctx.user_id, ctx.today)
+    told = ctx.told_income or told_income_date(ctx.memories, ctx.today)
+    summary = read_cashflow(ctx.backend, ctx.user_id, ctx.today, told)
     for key in ("incomeDay", "incomeAmount", "receivedThisMonth"):
         del summary[key]  # 계산에만 쓴다. 모델은 안 본다
     memory = ctx.memories.get((None, "NEXT_INCOME_DATE"))
