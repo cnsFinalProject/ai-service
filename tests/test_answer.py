@@ -204,9 +204,11 @@ def test_unread_money_is_not_shown_as_fine(on, backend, monkeypatch):  # noqa: F
     with_second_contract(backend)
     backend.balance[7] = 1000000
     assert unknown() == [False, False]
+    assert latest(on)["balance"] == 1000000
     with monkeypatch.context() as down:
         broken(backend, down, "repayment_outlook")
         assert unknown() == [True, True]
+        assert latest(on)["balance"] is None
     broken(backend, monkeypatch, "remaining_installments", 2)
     assert unknown() == [True, True]
 

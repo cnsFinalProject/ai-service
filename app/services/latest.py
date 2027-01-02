@@ -34,6 +34,7 @@ def read_latest(session: Session, user_id: int, backend: FakeBackend, today: dat
         "question": None,
         "draft": None,
         "lastRejection": None,
+        "balance": None,
         "contracts": [],
     }
     if not view["assistantEnabled"]:
@@ -47,7 +48,7 @@ def read_latest(session: Session, user_id: int, backend: FakeBackend, today: dat
     if draft := session.scalar(sent) or _newest(session, Draft, user_id):
         view["draft"] = _draft(draft)
         view["lastRejection"] = _last_rejection(session, draft)
-    view["contracts"] = _contracts(session, user_id, backend, today)
+    view["balance"], view["contracts"] = _money(session, user_id, backend, today)
     if run:
         warnings = run.warnings
         if draft and run.base_draft_id == draft.id:
@@ -145,16 +146,20 @@ def _last_rejection(session: Session, draft: Draft) -> dict | None:
     item = max(answered, key=lambda i: i.answered_at)
     return {
         "contractId": item.contract_id,
+        "changeId": item.change_id,
         "date": item.answered_at.astimezone(ZoneInfo("Asia/Seoul")).date(),
         "answer": item.answer,
         "reason": item.answer_reason,
     }
 
 
-def _contracts(session: Session, user_id: int, backend: FakeBackend, today: date) -> list[dict]:
+def _money(
+    session: Session, user_id: int, backend: FakeBackend, today: date
+) -> tuple[int | None, list[dict]]:
+    """지금 잔액(못 읽었으면 None)과 빌린 약속들의 돈 형편."""
     contracts = backend.borrowed_contracts(user_id)
     if not contracts:
-        return []
+        return None, []
     # 못 읽은 값이 있어도 화면은 읽은 것만으로 그린다
     dues, unread = read_dues(backend, user_id)
     told = told_income_date(load_memories(session, user_id), today)
@@ -179,7 +184,7 @@ def _contracts(session: Session, user_id: int, backend: FakeBackend, today: date
                 "shortfallUnknown": unknown and contract_id not in lacking,
             }
         )
-    return view
+    return cashflow and cashflow["balance"], view
 
 
 def _status_line(first_due: str | None, shortfall: dict | None, today: date) -> str | None:

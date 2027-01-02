@@ -122,7 +122,8 @@ def test_answer_rejects_draft(sessions, helper_on, draft_id, answer, reason):
         latest = read_latest(session, 7, FakeBackend(), TODAY)
         assert latest["draft"]["status"] == "REJECTED"
         rejection = latest["lastRejection"]
-        assert (rejection["contractId"], rejection["answer"]) == (1, answer)
+        assert (rejection["contractId"], rejection["changeId"]) == (1, 31)
+        assert rejection["answer"] == answer
         assert rejection["reason"] == reason
 
 
