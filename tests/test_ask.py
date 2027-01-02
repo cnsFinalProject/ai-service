@@ -51,6 +51,8 @@ def test_question_stops_the_run_and_is_shown(on, sessions):  # noqa: F811
     assert question["text"] == "다음 돈은 언제 들어와요?"
     assert question["chips"] == ["3/5 월급", UNKNOWN]
     assert {"date": "2026-12-05", "amount": 210000} in question["recentIncome"]
+    assert question["incomeNote"] == "매달 5일쯤 월급이 들어왔어요"
+    assert question["previousAnswer"] is None
     with sessions() as session:
         [saved] = session.scalars(select(Question))
         assert (saved.seq, saved.topic, saved.lender_id) == (1, "NEXT_INCOME_DATE", None)

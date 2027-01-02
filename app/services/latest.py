@@ -11,6 +11,7 @@ from app.clients.fake import FakeBackend
 from app.db.models import Draft, DraftItem, Question, Run
 from app.services.cashflow import (
     incomes,
+    next_income_date,
     read_cashflow,
     read_dues,
     read_transactions,
@@ -40,7 +41,7 @@ def read_latest(session: Session, user_id: int, backend: FakeBackend, today: dat
     if run := _newest(session, Run, user_id):
         view["run"] = _run(run)
         if run.status == "NEEDS_USER":
-            view["question"] = _question(run.questions[-1], user_id, backend, today)
+            view["question"] = _question(run.questions, user_id, backend, today)
     # 고친 뒤에 보낸 소식이 온 경우 새 것보다 보낸 것을 보여준다
     sent = select(Draft).where(Draft.user_id == user_id, Draft.status == "SENT")
     if draft := session.scalar(sent) or _newest(session, Draft, user_id):
@@ -75,14 +76,19 @@ def _run(run: Run) -> dict:
     }
 
 
-def _question(question: Question, user_id: int, backend: FakeBackend, today: date) -> dict:
+def _question(questions: list[Question], user_id: int, backend: FakeBackend, today: date) -> dict:
+    *earlier, question = questions
+    # 거래내역은 저장하지 않는다. 화면을 그릴 때마다 다시 읽고, 못 읽으면 비워 둔다
+    seen = try_read([], read_transactions, backend, user_id, today)
+    usual = next_income_date(seen, today)
     return {
         "questionId": question.question_id,
         "topic": question.topic,
         "text": question.text,
         "chips": question.chips,
-        # 거래내역은 저장하지 않는다. 화면을 그릴 때마다 다시 읽고, 못 읽으면 비워 둔다
-        "recentIncome": incomes(try_read([], read_transactions, backend, user_id, today)),
+        "recentIncome": incomes(seen),
+        "incomeNote": f"매달 {usual.day}일쯤 월급이 들어왔어요" if usual else None,
+        "previousAnswer": earlier[-1].answer if earlier else None,
     }
 
 
@@ -146,10 +152,12 @@ def _contracts(session: Session, user_id: int, backend: FakeBackend, today: date
     if not contracts:
         return []
     # 못 읽은 값이 있어도 화면은 읽은 것만으로 그린다
-    dues, _ = read_dues(backend, user_id)
+    dues, unread = read_dues(backend, user_id)
     told = told_income_date(load_memories(session, user_id), today)
     cashflow = try_read(None, read_cashflow, backend, user_id, today, told)
     lacking = short_contracts(cashflow, dues, today) if cashflow else {}
+    # 한 약속이라도 못 읽었으면 나머지도 모자라지 않다고 말할 수 없다
+    unknown = cashflow is None or bool(unread)
     view = []
     for contract in contracts:
         contract_id = contract["contractId"]
@@ -163,6 +171,8 @@ def _contracts(session: Session, user_id: int, backend: FakeBackend, today: date
                 # PENDING: 답 기다림, ACCEPTED: 상대가 수락해 두 사람 서명을 기다림
                 "pendingChangeStatus": (contract["pendingChange"] or {}).get("status"),
                 "shortfall": lacking.get(contract_id),
+                # true면 shortfall이 null이어도 괜찮다는 뜻이 아니다
+                "shortfallUnknown": unknown and contract_id not in lacking,
             }
         )
     return view

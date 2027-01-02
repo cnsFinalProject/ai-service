@@ -83,6 +83,7 @@ def test_button_to_draft(on):
         "balance": 70_000,
         "lacking": 30_000,
     }
+    assert contract["shortfallUnknown"] is False
 
     # 같은 요청을 다시 보내면 새로 짜지 않고 처음 실행을 돌려준다
     assert run(on, key=key).json() == {"runId": started.json()["runId"], "status": "SUCCEEDED"}
