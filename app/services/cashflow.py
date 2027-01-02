@@ -129,10 +129,13 @@ def read_cashflow(
     today: date,
     told_income: date | None = None,
     income_required: bool = True,
+    assume_late_income: bool = False,
 ) -> dict:
     """지금 잔액, 최근 3달의 월별 입금 합계, 다음 입금 예상일. 거래 한 줄씩은 여기서 버린다.
 
     told_income은 사용자가 알려 준 입금일이고, 있으면 어림한 날보다 먼저다.
+    assume_late_income이 True면 입금일을 못 찾았을 때 늦게 잡은 날에 들어온다고 본다. 사용자에게 물어보는
+    도우미 실행에서만 쓴다. 알림이나 첫 확인에서 쓰면 확인 안 된 돈 때문에 모자람을 놓친다.
     income_required가 False면 거래를 못 읽어도 입금 0으로 돌려준다. 잔액은 늘 읽어야 한다.
     """
     if income_required:
@@ -142,7 +145,9 @@ def read_cashflow(
     guess = next_income_date(transactions, today)
     monthly = _monthly_income(transactions, today)
     expected = told_income or guess
-    late = None if expected else _late_income_date(transactions, today)
+    late = None
+    if assume_late_income and not expected:
+        late = _late_income_date(transactions, today)
     this_month = f"{today:%Y-%m}"
     return {
         "balance": backend.repayment_outlook(user_id)["balance"],

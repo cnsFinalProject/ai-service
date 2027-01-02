@@ -61,7 +61,7 @@ def get_cashflow_summary(runtime: ToolRuntime[AgentContext]) -> dict:
     """
     ctx = runtime.context
     told = ctx.told_income or told_income_date(ctx.memories, ctx.today)
-    summary = read_cashflow(ctx.backend, ctx.user_id, ctx.today, told)
+    summary = read_cashflow(ctx.backend, ctx.user_id, ctx.today, told, assume_late_income=True)
     for key in ("incomeDay", "incomeAmount", "receivedThisMonth"):
         del summary[key]  # 계산에만 쓴다. 모델은 안 본다
     memory = ctx.memories.get((None, "NEXT_INCOME_DATE"))

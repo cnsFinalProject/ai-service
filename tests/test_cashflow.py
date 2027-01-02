@@ -3,7 +3,13 @@ from datetime import date
 import pytest
 
 from app.clients.fake import FakeBackend
-from app.services.cashflow import first_shortfall, read_cashflow, read_dues, remaining
+from app.services.cashflow import (
+    check_due_date,
+    first_shortfall,
+    read_cashflow,
+    read_dues,
+    remaining,
+)
 
 TODAY = date(2027, 2, 21)
 CASHFLOW = {
@@ -117,7 +123,7 @@ def test_irregular_income_counts_the_smallest_month_at_month_end():
             {"direction": "IN", "date": day, "amount": amount, "isBarobaro": False}
             for day, amount in [*days, *more]
         ]
-        return read_cashflow(backend, 1, TODAY)
+        return read_cashflow(backend, 1, TODAY, assume_late_income=True)
 
     cashflow = read()
     assert (cashflow["nextIncomeDate"], cashflow["lateIncomeDate"]) == (None, "2027-02-28")
@@ -131,6 +137,19 @@ def test_irregular_income_counts_the_smallest_month_at_month_end():
     assert part["lateIncomeDate"] == "2027-02-28"
     assert first_shortfall(part, [("2027-02-28", 1, 120001)], TODAY)["amount"] == 1
     assert first_shortfall(part, [("2027-03-31", 1, 320001)], TODAY)["amount"] == 1
+
+
+def test_unconfirmed_income_does_not_hide_a_shortfall():
+    backend = FakeBackend()
+    backend.balance[7] = 70000
+    days = [("2026-11-03", 300000), ("2026-12-19", 200000), ("2027-01-27", 500000)]
+    backend.transactions[7] = [
+        {"direction": "IN", "date": day, "amount": amount, "isBarobaro": False}
+        for day, amount in days
+    ]
+    # 알림과 첫 확인. 2/28에 낼 돈 10만원, 입금일은 아직 물어보지 않았다
+    assert check_due_date(backend, 7, "2027-02-28", TODAY) == (100000, 70000)
+    assert shortfall(backend, 7) == {"month": "2027-02", "amount": 30000}
 
 
 def test_income_on_the_30th_counts_on_march_30th():
