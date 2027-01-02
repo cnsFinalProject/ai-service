@@ -9,11 +9,13 @@ import pytest
 from confluent_kafka import Consumer
 from confluent_kafka.admin import AdminClient, NewTopic
 from sqlalchemy import func, select
+from sqlalchemy.exc import OperationalError
 
 from app.clients.fake import TODAY, FakeBackend
 from app.db.models import OutboxEvent, ProcessedEvent, Setting, ShortfallCheck
 from app.events.relay import new_producer, send
 from app.events.worker import EventWorker
+from app.services.events import is_new
 from app.services.settings import turn_on
 
 SERVERS = os.getenv("TEST_KAFKA_SERVERS", "")
@@ -138,6 +140,22 @@ def test_bad_message_goes_to_dlt(sessions, run_worker, topic):
     publish(topic, "{}", bad := str(uuid4()))
     run_worker(FakeBackend())
     assert received(f"{topic}.DLT", bad)
+
+
+def test_event_waits_until_db_is_back(sessions, run_worker, monkeypatch):
+    calls = []
+
+    def is_new_after_outage(session, event_id):
+        calls.append(event_id)
+        if len(calls) <= 5:  # 재시도 3번보다 오래 끊긴다
+            raise OperationalError("select 1", {}, ConnectionError())
+        return is_new(session, event_id)
+
+    monkeypatch.setattr("app.events.worker.is_new", is_new_after_outage)
+    publish("user-withdrawn", json.dumps({"userId": 7}), str(uuid4()))
+    run_worker(FakeBackend())
+    until(lambda: count(sessions, Setting) == 0)
+    assert len(calls) == 6
 
 
 def test_withdrawn_user_is_forgotten(sessions, run_worker):
