@@ -77,7 +77,14 @@ def execute(
         with sessions.begin() as session:
             # 다시 짜기 버튼과 같은 순서(요청안 → 실행)로 잠근다. 거꾸로면 서로 기다리다 멈춘다
             base = select(Run.base_draft_id).where(Run.id == run_id).scalar_subquery()
-            session.execute(select(Draft.id).where(Draft.id == base).with_for_update())
+            # 보낸 소식과 겹치지 않게 아직 안 끝난 요청안도 잠근다. 소식이 먼저면 succeed가 그것을 본다
+            open_draft = (Draft.user_id == context.user_id) & Draft.status.in_(("READY", "SENT"))
+            session.execute(
+                select(Draft.id)
+                .where((Draft.id == base) | open_draft)
+                .order_by(Draft.id)
+                .with_for_update()
+            )
             if run := lock_running(session, run_id):
                 run.warnings = state["draft"]["warnings"]
                 succeed(session, run, draft)

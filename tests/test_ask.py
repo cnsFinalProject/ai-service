@@ -4,6 +4,7 @@ from datetime import date
 
 import pytest
 from langgraph.checkpoint.memory import InMemorySaver
+from langgraph.types import Command
 from sqlalchemy import select, text
 
 from app.agent.context import AgentContext
@@ -50,6 +51,8 @@ def test_question_stops_the_run_and_is_shown(on, sessions):  # noqa: F811
     assert question["text"] == "다음 돈은 언제 들어와요?"
     assert question["chips"] == ["3/5 월급", UNKNOWN]
     assert {"date": "2026-12-05", "amount": 210000} in question["recentIncome"]
+    assert question["incomeNote"] == "매달 5일쯤 월급이 들어왔어요"
+    assert question["previousAnswer"] is None
     with sessions() as session:
         [saved] = session.scalars(select(Question))
         assert (saved.seq, saved.topic, saved.lender_id) == (1, "NEXT_INCOME_DATE", None)
@@ -113,6 +116,17 @@ def test_second_question_in_one_reply_is_refused():
         {"messages": [("user", "요청안")]}, {"configurable": {"thread_id": "1"}}, context=context
     )
     assert [i.value["topic"] for i in result["__interrupt__"]] == ["NEXT_INCOME_DATE"]
+
+
+def test_the_refused_question_can_be_asked_again():
+    share = ("ask_user", {"topic": "SHARE_DELAY", "contract_id": 2})
+    both = calls(("ask_user", {"topic": "NEXT_INCOME_DATE"}), share)
+    agent = build_agent(FakeModel(messages=iter([both, calls(share)])), InMemorySaver())
+    context = AgentContext(7, TODAY, with_second_contract(FakeBackend()))
+    thread = {"configurable": {"thread_id": "1"}}
+    agent.invoke({"messages": [("user", "요청안")]}, thread, context=context)
+    result = agent.invoke(Command(resume="3/5"), thread, context=context)
+    assert [i.value["topic"] for i in result["__interrupt__"]] == ["SHARE_DELAY"]
 
 
 def deposits(*rows: tuple[str, int]) -> list[dict]:

@@ -1,6 +1,7 @@
 import json
 from datetime import date
 from itertools import count
+from types import SimpleNamespace
 
 import pytest
 from langchain.agents.middleware.model_call_limit import ModelCallLimitExceededError
@@ -86,6 +87,7 @@ def test_loop_reads_then_saves():
         "balance": 70000,
         "monthlyIn": {"2026-11": 200000, "2026-12": 210000, "2027-01": 190000},
         "nextIncomeDate": "2027-03-05",
+        "lateIncomeDate": None,
     }
     assert results[-1] == {"ok": True}
     item = result["draft"]["items"][0]
@@ -155,6 +157,8 @@ def test_cashflow_tells_the_remembered_income_date(value, shown):
     _, results = run(calls(("get_cashflow_summary", {})), *finish(), memories=memories)
     expected = {"remembered": "2027-02-01", "answer": value} if shown else None
     assert results[0].get("rememberedIncomeDate") == expected
+    # 일정 계산이 쓰는 날과 모델이 보는 날이 같아야 한다
+    assert (results[0]["nextIncomeDate"] == "2027-03-04") is shown
 
 
 def test_plan_uses_the_remembered_income_date():
@@ -276,6 +280,21 @@ def test_only_unknown_income_skips_the_payable_check():
     assert result["draft"]["warnings"] == [{"code": "INCOME_UNKNOWN"}]
 
 
+def test_irregular_income_warns_instead_of_failing():
+    class Irregular(FakeBackend):
+        def repayment_outlook(self, user_id):
+            return {"balance": -10_000_000}
+
+        def transactions_page(self, *args):
+            days = ["2026-11-03", "2026-12-19", "2027-01-27"]
+            item = {"direction": "IN", "amount": 300000, "isBarobaro": False}
+            return {"items": [{**item, "date": day} for day in days], "nextCursor": None}
+
+    result, results = run(*finish(), backend=Irregular())
+    assert results[0]["incomeUnknown"] is True
+    assert result["draft"]["warnings"] == [{"code": "INCOME_UNKNOWN"}]
+
+
 def test_check_failure_is_fed_back_twice_then_fails():
     late = calls(POSTPONE_LATE)
     # 말만 바꿔 다시 저장해도 같은 일정이면 또 실패로 센다
@@ -289,3 +308,11 @@ def test_check_failure_is_fed_back_twice_then_fails():
     too_long = save(late, {**TEXT, "message": "가" * 101})
     with pytest.raises(DraftCheckFailed):
         run(late, too_long, *tries)
+
+
+def test_message_of_a_pending_change_is_not_shown_to_the_model():
+    change = {"changeId": 5, "type": "POSTPONE", "status": "PENDING"}
+    backend = FakeBackend()
+    backend.contracts[7][0]["pendingChange"] = change | {"message": "계좌 110-1234-567890"}
+    runtime = SimpleNamespace(context=AgentContext(7, date(2027, 2, 21), backend, {}))
+    assert list_my_contracts.func(runtime)[0]["pendingChange"] == change

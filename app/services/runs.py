@@ -20,9 +20,12 @@ from app.services.signals import add_signal
 RUN_SECONDS = 60
 ANSWER_HOURS = 24
 # 직접 쓴 답에 섞인 계좌번호 · 전화번호 · 주민번호. LLM에 보내지도 저장하지도 않는다. 날짜는 8자리다
-LONG_NUMBER = re.compile(r"\d(?:[ -]{0,3}\d){9,}")
-# 날짜 옆 금액까지 가리지 않게 먼저 떼어 낸다
-DATE = re.compile(r"((?<![\d-])20\d\d-\d\d-\d\d(?![\d-]))")
+LONG_NUMBER = re.compile(r"\d(?:(?:[ -]{0,3}|[._·]|(?<=\d\d)\)[ -]?)\d){9,}")
+# 날짜 옆 금액까지 가리지 않게 먼저 떼어 낸다. 뒤에 숫자 묶음이 둘 이상이면 날짜로 시작하는 계좌번호로 본다
+DATE = re.compile(
+    r"((?<![\d.-])(?:20\d\d-\d\d-\d\d|(?:20\d\d\.)?\d{1,2}\.\d{1,2})"
+    r"(?![\d-]|\.\d| {1,3}\d{2,}[ -]{1,3}\d{2,}(?![.\d])))"
+)
 STEPS = [
     "약속 읽기",
     "남은 회차와 변경 요청 횟수 보기",
@@ -64,6 +67,9 @@ def start_run(
 ) -> Run:
     """실행 한 줄과 체크한 약속을 넣는다. 모자람이 없으면 LLM 없이 바로 끝난 실행이 된다."""
     expire_runs(session, user_id, backend, today)
+    if _has_sent_draft(session, user_id):
+        # TODO(결정필요): 보낸 요청안이 있을 때의 오류 코드. 지금은 상태 오류로 알린다
+        raise AppError("INVALID_STATE", status="SENT")
     run = Run(
         user_id=user_id,
         kind="REVISE" if base_draft_id else "CREATE",
@@ -139,7 +145,15 @@ def answer_question(run: Run, question_id: UUID, value: str, remember: bool) -> 
     return question.answer
 
 
+def _has_sent_draft(session: Session, user_id: int) -> bool:
+    sent = select(Draft.id).where(Draft.user_id == user_id, Draft.status == "SENT")
+    return session.scalar(sent) is not None
+
+
 def succeed(session: Session, run: Run, draft: Draft) -> None:
+    if _has_sent_draft(session, run.user_id):
+        # 실행하는 동안 이전 요청안을 보냈다. 새 요청안을 남기면 보낸 요청이 가려진다
+        return fail(session, run, "STOPPED_BY_USER")
     _end(session, run, "SUCCEEDED")
     run.draft = draft
     if run.base_draft_id:
@@ -152,9 +166,7 @@ def succeed(session: Session, run: Run, draft: Draft) -> None:
 
 def decline(session: Session, run: Run) -> None:
     """감액처럼 들어줄 수 없는 부탁. 이전 요청안은 그대로 두고 앱이 안내 문구를 띄운다."""
-    base_run = session.get_one(Run, session.get_one(Draft, run.base_draft_id).run_id)
-    # 화면에 남는 것은 이전 요청안이라 그 요청안의 경고도 이어 보여 준다
-    run.warnings = [*base_run.warnings, {"code": "REVISE_DECLINED"}]
+    run.warnings = [{"code": "REVISE_DECLINED"}]
     _end(session, run, "SUCCEEDED")
 
 

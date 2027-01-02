@@ -57,6 +57,15 @@ def test_answer_continues_to_a_draft(on, sessions):  # noqa: F811
         assert all(step["done"] for step in run.steps)
 
 
+@pytest.mark.parametrize(("value", "saved"), [("3/5", True), ("3/31", False)])
+def test_the_answer_is_used_without_remembering_it(on, value, saved):  # noqa: F811
+    """방금 답한 날로 계산한다. 3/31에 들어오면 그 전에 낼 돈이 없어 요청안이 나오지 않는다."""
+    run_id, question_id = ask(on)
+    replies(*finish())
+    answer(on, run_id, question_id, value=value)
+    assert (latest(on)["draft"] is not None) is saved
+
+
 @pytest.mark.parametrize("ask_first", [True, False])
 def test_question_asked_with_another_tool_is_not_lost(on, ask_first):  # noqa: F811
     """둘을 한 번에 부르면 LangGraph가 내는 마지막 상태에는 질문이 없다."""
@@ -97,7 +106,9 @@ def test_second_question_waits_again(on, backend, sessions):  # noqa: F811
     run_id, first = ask(on)
     replies(ASK_SHARE)
     answer(on, run_id, first)
-    second = latest(on)["question"]["questionId"]
+    question = latest(on)["question"]
+    assert question["previousAnswer"] == "3/5"
+    second = question["questionId"]
     # 이미 답한 질문에는 다시 답할 수 없다
     assert error(answer(on, run_id, first)) == (409, "INVALID_STATE")
 
@@ -184,6 +195,22 @@ def test_unread_contract_cannot_prove_there_is_enough_money(on, backend, monkeyp
     broken(backend, monkeypatch, "remaining_installments", 2)
     assert error(press(on, 1)) == (503, "UPSTREAM_UNAVAILABLE")
     assert latest(on)["run"] is None
+
+
+def test_unread_money_is_not_shown_as_fine(on, backend, monkeypatch):  # noqa: F811
+    def unknown() -> list[bool]:
+        return [c["shortfallUnknown"] for c in latest(on)["contracts"]]
+
+    with_second_contract(backend)
+    backend.balance[7] = 1000000
+    assert unknown() == [False, False]
+    assert latest(on)["balance"] == 1000000
+    with monkeypatch.context() as down:
+        broken(backend, down, "repayment_outlook")
+        assert unknown() == [True, True]
+        assert latest(on)["balance"] is None
+    broken(backend, monkeypatch, "remaining_installments", 2)
+    assert unknown() == [True, True]
 
 
 def test_unread_income_is_asked_and_the_run_goes_on(on, backend, monkeypatch):  # noqa: F811

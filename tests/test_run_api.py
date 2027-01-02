@@ -1,6 +1,8 @@
 """앱용 API. 시험용 PostgreSQL(TEST_DATABASE_URL)이 있어야 돈다."""
 
-from datetime import date
+import time
+from datetime import UTC, date, datetime
+from threading import Thread
 from uuid import uuid4
 
 import pytest
@@ -83,6 +85,7 @@ def test_button_to_draft(on):
         "balance": 70_000,
         "lacking": 30_000,
     }
+    assert contract["shortfallUnknown"] is False
 
     # 같은 요청을 다시 보내면 새로 짜지 않고 처음 실행을 돌려준다
     assert run(on, key=key).json() == {"runId": started.json()["runId"], "status": "SUCCEEDED"}
@@ -95,6 +98,15 @@ def test_no_shortfall_ends_without_model(on, backend, sessions):
     assert (view["run"]["noShortfall"], view["draft"]) == (True, None)
     with sessions() as session:
         assert session.scalar(select(Run.model_calls)) == 0
+
+
+def test_last_installment_is_refused_without_model(on, backend, sessions):
+    del backend.installments[1][1]  # 2/28에 낼 마지막 회차만 남았고 3만원이 모자란다
+    refused = run(on)
+    assert error(refused) == (409, "CONTRACT_NOT_SELECTABLE")
+    assert refused.json()["details"] == {"reason": "LAST_INSTALLMENT"}
+    with sessions() as session:
+        assert session.scalar(select(func.count(Run.id))) == 0
 
 
 def test_run_is_refused(client, backend, sessions):
@@ -237,6 +249,43 @@ def test_revise_declines_a_reduction(on, sessions, also_saved):
     assert (view["draft"]["draftId"], view["draft"]["status"]) == (base, "READY")
     with sessions() as session:
         assert session.scalar(select(func.count(OutboxEvent.id))) == 1  # 첫 요청안 것만
+
+
+@pytest.mark.parametrize("declined", [False, True])
+def test_warnings_stay_with_the_draft_that_is_left(on, sessions, declined):
+    run(on)
+    with sessions.begin() as session:
+        session.scalar(select(Run)).warnings = [{"code": "INCOME_UNKNOWN"}]
+    draft_id = on.get(f"{BASE}/runs/latest").json()["draft"]["draftId"]
+    # 답이 없으면 모델 호출이 실패한다
+    revise(on, *([calls(("decline_request", {}))] if declined else []), draft_id=draft_id)
+
+    view = on.get(f"{BASE}/runs/latest").json()
+    assert view["run"]["status"] == ("SUCCEEDED" if declined else "FAILED")
+    assert (view["draft"]["draftId"], view["draft"]["status"]) == (draft_id, "READY")
+    assert [w["code"] for w in view["run"]["warnings"]] == [
+        "INCOME_UNKNOWN",
+        *(["REVISE_DECLINED"] if declined else []),
+    ]
+
+
+def test_draft_sent_while_saving_stops_the_run(on, sessions):
+    run(on)
+    waiting = text("SELECT count(*) FROM pg_locks WHERE NOT granted")
+    with sessions() as sending, sessions() as watching:
+        draft = sending.scalar(select(Draft))
+        draft.status, draft.sent_at = "SENT", datetime.now(UTC)
+        sending.flush()  # 보낸 소식을 적는 중이고 아직 커밋하지 않았다
+        again = Thread(target=run, args=(on,))
+        again.start()
+        until = time.monotonic() + 10
+        while again.is_alive() and not watching.scalar(waiting) and time.monotonic() < until:
+            time.sleep(0.05)
+        sending.commit()
+        again.join()
+    view = on.get(f"{BASE}/runs/latest").json()
+    assert (view["run"]["status"], view["run"]["errorCode"]) == ("FAILED", "STOPPED_BY_USER")
+    assert [d[0] for d in drafts(sessions)] == ["SENT"]
 
 
 def test_draft_is_locked_before_the_run(on, sessions):

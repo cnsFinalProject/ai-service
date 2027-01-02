@@ -24,3 +24,5 @@ class AgentContext:
     revising: bool = False
     # 사용자가 이미 고른 약속. 「다른 약속」으로 다시 묻지 않는다
     chosen: frozenset[int] = frozenset()
+    # 이번 실행에서 답한 다음 입금일. 기억한 답보다 먼저다
+    told_income: date | None = None

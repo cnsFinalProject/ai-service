@@ -5,7 +5,7 @@ from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session, sessionmaker
 
-from app.db.models import Rejection
+from app.db.models import Rejection, Setting
 from app.services.runs import mask
 
 EMBEDDING_MODEL = "text-embedding-3-small"  # 1536차원. DDL의 vector(1536)과 같아야 한다
@@ -37,7 +37,9 @@ def search_rejections(
     # DB 연결을 잡지 않은 채로, 새 이유와 찾을 말을 한 번에 보낸다
     *vectors, target = embedder.embed_documents([*new.values(), mask(query)])
     with sessions.begin() as session:
-        if new:
+        # 임베딩하는 동안 탈퇴했으면 지운 거절 문장을 다시 넣지 않는다
+        member = select(Setting.user_id).where(Setting.user_id == user_id).with_for_update()
+        if new and session.scalar(member):
             rows = [
                 {
                     "change_id": change_id,

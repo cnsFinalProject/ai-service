@@ -1,3 +1,4 @@
+import logging
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
@@ -11,10 +12,15 @@ from app.db.session import create_checkpoint_tables, get_sessions
 from app.events.worker import EventWorker
 
 settings = get_settings()
+log = logging.getLogger(__name__)
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    # 없어도 서버는 떠서, 알리지 않으면 사용자가 도우미를 눌러 500을 받을 때에야 안다
+    needed = ["openai_api_key", "openai_model"] + ["service_token"] * (not settings.fake_data)
+    if missing := [name.upper() for name in needed if not getattr(settings, name)]:
+        log.error("설정이 비어 있어 도우미가 돌지 않는다: %s", ", ".join(missing))
     start_tracing(settings.langsmith_api_key, settings.app_name)
     if settings.admin_database_url:
         create_checkpoint_tables(settings.admin_database_url)
