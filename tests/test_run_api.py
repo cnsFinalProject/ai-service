@@ -1,6 +1,8 @@
 """앱용 API. 시험용 PostgreSQL(TEST_DATABASE_URL)이 있어야 돈다."""
 
-from datetime import date
+import time
+from datetime import UTC, date, datetime
+from threading import Thread
 from uuid import uuid4
 
 import pytest
@@ -256,6 +258,25 @@ def test_warnings_stay_with_the_draft_that_is_left(on, sessions, declined):
         "INCOME_UNKNOWN",
         *(["REVISE_DECLINED"] if declined else []),
     ]
+
+
+def test_draft_sent_while_saving_stops_the_run(on, sessions):
+    run(on)
+    waiting = text("SELECT count(*) FROM pg_locks WHERE NOT granted")
+    with sessions() as sending, sessions() as watching:
+        draft = sending.scalar(select(Draft))
+        draft.status, draft.sent_at = "SENT", datetime.now(UTC)
+        sending.flush()  # 보낸 소식을 적는 중이고 아직 커밋하지 않았다
+        again = Thread(target=run, args=(on,))
+        again.start()
+        until = time.monotonic() + 10
+        while again.is_alive() and not watching.scalar(waiting) and time.monotonic() < until:
+            time.sleep(0.05)
+        sending.commit()
+        again.join()
+    view = on.get(f"{BASE}/runs/latest").json()
+    assert (view["run"]["status"], view["run"]["errorCode"]) == ("FAILED", "STOPPED_BY_USER")
+    assert [d[0] for d in drafts(sessions)] == ["SENT"]
 
 
 def test_draft_is_locked_before_the_run(on, sessions):
