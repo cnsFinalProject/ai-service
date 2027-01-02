@@ -4,6 +4,7 @@ import pytest
 
 from app.clients.fake import FakeBackend
 from app.services.cashflow import (
+    can_postpone,
     check_due_date,
     first_shortfall,
     read_cashflow,
@@ -150,6 +151,26 @@ def test_unconfirmed_income_does_not_hide_a_shortfall():
     # 알림과 첫 확인. 2/28에 낼 돈 10만원, 입금일은 아직 물어보지 않았다
     assert check_due_date(backend, 7, "2027-02-28", TODAY) == (100000, 70000)
     assert shortfall(backend, 7) == {"month": "2027-02", "amount": 30000}
+
+
+@pytest.mark.parametrize(
+    ("dues", "possible"),
+    [
+        ([("2027-02-28", 1, 100000)], False),  # 한 번에 갚는 약속
+        ([("2027-02-28", 1, 100000), ("2027-03-31", 1, 100000)], True),
+        ([("2027-02-22", 1, 50000), ("2027-02-28", 1, 50000)], False),  # 마지막 회차에서 모자란다
+        # 약속 1은 못 미뤄도 그 전에 낼 약속 2를 미루면 된다
+        ([("2027-02-25", 2, 50000), ("2027-02-28", 1, 50000), ("2027-03-31", 2, 50000)], True),
+        # 모자라는 날 뒤의 회차는 미뤄도 소용없다
+        ([("2027-02-28", 1, 100000), ("2027-03-05", 2, 1), ("2027-03-31", 2, 1)], False),
+        ([("2027-02-28", 3, 100000), ("2027-03-31", 3, 1)], False),  # 변경 요청이 진행 중인 약속
+        ([("2027-02-10", 1, 100000)], False),  # 연체된 마지막 회차
+        ([("2027-02-10", 1, 50000), ("2027-02-15", 1, 50000)], False),  # 둘 다 오늘 낼 돈이다
+        ([("2027-02-10", 1, 100000), ("2027-03-31", 1, 100000)], True),
+    ],
+)
+def test_last_installment_cannot_be_postponed(dues, possible):
+    assert can_postpone(CASHFLOW, dues, {1, 2}, TODAY) is possible
 
 
 def test_income_on_the_30th_counts_on_march_30th():

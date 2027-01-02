@@ -28,7 +28,7 @@ from app.core.errors import AppError
 from app.db.models import Draft, Run, acting_user
 from app.db.session import get_checkpointer, get_sessions
 from app.schemas.assistant import AnswerIn, MemoryIn, ReviseIn, RunIn, SettingsIn
-from app.services.cashflow import first_shortfall, read_cashflow, read_dues
+from app.services.cashflow import can_postpone, first_shortfall, read_cashflow, read_dues
 from app.services.latest import can_select, read_latest
 from app.services.memories import (
     answered_income_date,
@@ -187,6 +187,9 @@ def create_run(
         if chosen <= set(unread) or (enough and unread):
             # 바꿀 약속이 없거나, 못 읽은 약속 때문에 모자람이 없다고 말할 수 없다
             raise AppError("UPSTREAM_UNAVAILABLE")
+        if shortfall and not unread and not can_postpone(cashflow, dues, selectable, today):
+            # LLM을 불러도 만들 수 있는 안이 없다. 앱이 직접 요청하라고 알려 준다
+            raise AppError("CONTRACT_NOT_SELECTABLE", reason="LAST_INSTALLMENT")
         run = start_run(session, user_id, idempotency_key, chosen, enough, backend, today)
         response, run_id = _started(run), run.id
         rejected = last_reasons(session, user_id, chosen)

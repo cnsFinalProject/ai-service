@@ -238,6 +238,21 @@ def short_contracts(
     return result
 
 
+def can_postpone(
+    cashflow: dict, dues: list[tuple[str, int, int]], movable: set[int], today: date
+) -> bool:
+    """처음 모자라는 날까지 낼 돈 중에 그 뒤로 미룰 수 있는 회차가 있는가. 모자람이 있을 때만 부른다.
+
+    마지막 갚는 날은 못 바꾸니, 마지막 회차나 한 번에 갚는 약속뿐이면 어떻게 나눠도 그날 모자란다.
+    """
+    now = today.isoformat()
+    day = max(min(s["date"] for s in short_contracts(cashflow, dues, today).values()), now)
+    last = {}
+    for due, contract_id, _ in sorted(dues):
+        last[contract_id] = due
+    return any(c in movable and max(due, now) <= day < last[c] for due, c, _ in dues)
+
+
 def check_due_date(
     backend: FakeBackend, user_id: int, due: str, today: date, told_income: date | None = None
 ) -> tuple[int, int]:

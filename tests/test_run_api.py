@@ -100,6 +100,15 @@ def test_no_shortfall_ends_without_model(on, backend, sessions):
         assert session.scalar(select(Run.model_calls)) == 0
 
 
+def test_last_installment_is_refused_without_model(on, backend, sessions):
+    del backend.installments[1][1]  # 2/28에 낼 마지막 회차만 남았고 3만원이 모자란다
+    refused = run(on)
+    assert error(refused) == (409, "CONTRACT_NOT_SELECTABLE")
+    assert refused.json()["details"] == {"reason": "LAST_INSTALLMENT"}
+    with sessions() as session:
+        assert session.scalar(select(func.count(Run.id))) == 0
+
+
 def test_run_is_refused(client, backend, sessions):
     assert error(run(client)) == (422, "CONSENT_REQUIRED")
     client.put(f"{BASE}/settings", json={"enabled": True, "consentVersion": "v1"})
