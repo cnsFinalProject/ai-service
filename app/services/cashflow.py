@@ -143,6 +143,7 @@ def read_cashflow(
     monthly = _monthly_income(transactions, today)
     expected = told_income or guess
     late = None if expected else _late_income_date(transactions, today)
+    this_month = f"{today:%Y-%m}"
     return {
         "balance": backend.repayment_outlook(user_id)["balance"],
         "monthlyIn": monthly_income(transactions, last_full_months(today)),
@@ -151,6 +152,7 @@ def read_cashflow(
         # 30일 입금도 2월에는 2/28이라, 3월에 30일인지 말일인지 알려면 원래 날짜가 있어야 한다
         "incomeDay": monthly[0] if monthly and expected == guess else None,
         "incomeAmount": monthly[1] if monthly else None,
+        "receivedThisMonth": monthly_income(transactions, [this_month])[this_month],
     }
 
 
@@ -266,4 +268,6 @@ def _balance_on(cashflow: dict, due: str, today: date) -> int:
     )
     if not known:
         income = min(cashflow["monthlyIn"].values())  # 날짜도 모르니 가장 적게 들어온 달만큼만 센다
+        if f"{payday:%Y-%m}" == f"{today:%Y-%m}":  # 이번 달에 이미 받은 돈은 잔액에 들어 있다
+            return cashflow["balance"] + income * times - cashflow.get("receivedThisMonth", 0)
     return cashflow["balance"] + income * times

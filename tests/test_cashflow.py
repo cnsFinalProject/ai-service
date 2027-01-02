@@ -126,6 +126,11 @@ def test_irregular_income_counts_the_smallest_month_at_month_end():
     assert first_shortfall(cashflow, [("2027-03-31", 1, 470000)], TODAY) is None
     # 이번 달 몫이 이미 잔액에 들어 있으면 두 번 세지 않는다
     assert read(("2027-02-08", 200000))["lateIncomeDate"] == "2027-03-31"
+    # 일부만 들어왔으면 이번 달에는 나머지만 더 들어온다고 본다
+    part = read(("2027-02-08", 150000))
+    assert part["lateIncomeDate"] == "2027-02-28"
+    assert first_shortfall(part, [("2027-02-28", 1, 120001)], TODAY)["amount"] == 1
+    assert first_shortfall(part, [("2027-03-31", 1, 320001)], TODAY)["amount"] == 1
 
 
 def test_income_on_the_30th_counts_on_march_30th():
