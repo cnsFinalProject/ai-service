@@ -49,11 +49,15 @@ def read_latest(session: Session, user_id: int, backend: FakeBackend, today: dat
         view["lastRejection"] = _last_rejection(session, draft)
     view["contracts"] = _contracts(session, user_id, backend, today)
     if run:
+        warnings = run.warnings
+        if draft and run.base_draft_id == draft.id:
+            # 고치는 중이거나 고치지 못해 이전 요청안이 남았으면 그 요청안의 경고도 이어 보여 준다
+            warnings = [*session.get_one(Run, draft.run_id).warnings, *warnings]
         # 이름은 저장하지 않으니 화면을 그릴 때 붙인다
         names = {c["contractId"]: c["lenderName"] for c in view["contracts"]}
         view["run"]["warnings"] = [
             {**w, "lenderName": names.get(w["contractId"])} if "contractId" in w else w
-            for w in run.warnings
+            for w in warnings
         ]
     return view
 

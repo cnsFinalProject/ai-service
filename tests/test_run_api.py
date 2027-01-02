@@ -240,6 +240,24 @@ def test_revise_declines_a_reduction(on, sessions, also_saved):
         assert session.scalar(select(func.count(OutboxEvent.id))) == 1  # 첫 요청안 것만
 
 
+@pytest.mark.parametrize("declined", [False, True])
+def test_warnings_stay_with_the_draft_that_is_left(on, sessions, declined):
+    run(on)
+    with sessions.begin() as session:
+        session.scalar(select(Run)).warnings = [{"code": "INCOME_UNKNOWN"}]
+    draft_id = on.get(f"{BASE}/runs/latest").json()["draft"]["draftId"]
+    # 답이 없으면 모델 호출이 실패한다
+    revise(on, *([calls(("decline_request", {}))] if declined else []), draft_id=draft_id)
+
+    view = on.get(f"{BASE}/runs/latest").json()
+    assert view["run"]["status"] == ("SUCCEEDED" if declined else "FAILED")
+    assert (view["draft"]["draftId"], view["draft"]["status"]) == (draft_id, "READY")
+    assert [w["code"] for w in view["run"]["warnings"]] == [
+        "INCOME_UNKNOWN",
+        *(["REVISE_DECLINED"] if declined else []),
+    ]
+
+
 def test_draft_is_locked_before_the_run(on, sessions):
     """다시 짜기 버튼과 실행 마무리가 같은 순서로 잠가야 서로 기다리다 멈추지 않는다."""
     engine, locked = sessions.kw["bind"], [[]]

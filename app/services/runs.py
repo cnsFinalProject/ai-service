@@ -163,9 +163,7 @@ def succeed(session: Session, run: Run, draft: Draft) -> None:
 
 def decline(session: Session, run: Run) -> None:
     """감액처럼 들어줄 수 없는 부탁. 이전 요청안은 그대로 두고 앱이 안내 문구를 띄운다."""
-    base_run = session.get_one(Run, session.get_one(Draft, run.base_draft_id).run_id)
-    # 화면에 남는 것은 이전 요청안이라 그 요청안의 경고도 이어 보여 준다
-    run.warnings = [*base_run.warnings, {"code": "REVISE_DECLINED"}]
+    run.warnings = [{"code": "REVISE_DECLINED"}]
     _end(session, run, "SUCCEEDED")
 
 
